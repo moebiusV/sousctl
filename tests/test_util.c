@@ -117,11 +117,15 @@ main(void)
 	ck("50CC refused", temp_refused("50CC"));
 	ck("empty refused", temp_refused(""));
 	ck("a word refused", temp_refused("warm"));
-	xf("99C refused (the cooker's target is 0 to 96.0 C)", temp_refused("99C"));
-	xf("-5C refused", temp_refused("-5C"));
-	xf("nan refused", temp_refused("nan"));
-	xf("inf refused", temp_refused("inf"));
-	xf("1e9 refused", temp_refused("1e9"));
+	ck("99C refused (the cooker's target is 0 to 96.0 C)", temp_refused("99C"));
+	ck("96.0C, the most", temp_is("96.0C", 960));
+	ck("96.1C refused", temp_refused("96.1C"));
+	ck("204.8F, the most in Fahrenheit", temp_is("204.8F", 960));
+	ck("0C, the least", temp_is("0C", 0));
+	ck("-5C refused", temp_refused("-5C"));
+	ck("nan refused", temp_refused("nan"));
+	ck("inf refused", temp_refused("inf"));
+	ck("1e9 refused", temp_refused("1e9"));
 
 	printf("times\n");
 	ck("45: minutes", dur_is("45", 2700));
@@ -132,10 +136,19 @@ main(void)
 	ck("1:60:00 refused", dur_refused("1:60:00"));
 	ck("xx refused", dur_refused("xx"));
 	ck("empty refused", dur_refused(""));
-	xf("45x refused", dur_refused("45x"));
-	xf("5:00abc refused", dur_refused("5:00abc"));
-	xf("999999:00:00 refused (overflows an int)", dur_refused("999999:00:00"));
-	xf("100:00:00 refused (the cooker's timer is at most 5999 minutes)", dur_refused("100:00:00"));
+	ck("45x refused", dur_refused("45x"));
+	ck("5:00abc refused", dur_refused("5:00abc"));
+	ck("999999:00:00 refused (overflows an int)", dur_refused("999999:00:00"));
+	ck("100:00:00 refused (the cooker's timer is at most 5999 minutes)", dur_refused("100:00:00"));
+	ck("99:59:00, the most", dur_is("99:59:00", 5999 * 60));
+	ck("5999 minutes, the most", dur_is("5999", 5999 * 60));
+	ck("6000 refused", dur_refused("6000"));
+	ck("-5 refused", dur_refused("-5"));
+	ck("+5 refused", dur_refused("+5"));
+	ck("1:2:3:4 refused", dur_refused("1:2:3:4"));
+	ck(":30 refused", dur_refused(":30"));
+	ck("5: refused", dur_refused("5:"));
+	ck("05:00 (a leading zero)", dur_is("05:00", 300));
 
 	printf("fault bits of dp 107\n");
 	ck("0: no response", fault_fits(0, buf) && strcmp(buf, "no response (raw 0x00)") == 0);
@@ -205,6 +218,7 @@ main(void)
 	ck("none: /tmp, with the uid", strcmp(path, buf) == 0);
 
 	(void)ok;
+	(void)xf;                       /* none expected now; kept for the next */
 	printf("%d checks, %d failures, %d expected failures\n", n, bad, xfail);
 	return bad != 0;
 }

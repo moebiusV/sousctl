@@ -149,6 +149,8 @@ end of a schedule.
 .SH TEMPERATURE FORMAT
 Temperature arguments accept an optional unit suffix.
 The default unit is Celsius.
+A temperature is from 0 to 96.0\ \(deC (32 to 204.8\ \(deF), the
+range of the cooker's target; anything else is refused.
 .RS
 .PP
 \fI50C\fR   50 degrees Celsius
@@ -158,7 +160,9 @@ The default unit is Celsius.
 \fI37.5\fR  37.5 degrees Celsius (bare number)
 .RE
 .SH TIME FORMAT
-Duration arguments accept several forms.
+Duration arguments accept several forms, from 1 second to 99:59:00
+(5999 minutes, the most the cooker's timer takes).  Only digits and
+colons: a sign, a fraction or anything after the last digit is refused.
 .RS
 .PP
 \fI45\fR      45 minutes (bare integer)
@@ -253,10 +257,7 @@ error in the chain, a failed connection, or a target the cooker never
 confirmed.
 .SH BUGS
 Being fixed, each with a test (NEWS): the immediate commands run before
-the schedule; nothing checks a temperature or a time against the
-cooker's ranges (0 to 96.0\ \(deC, a timer of at most 5999 minutes); an
-interrupted chain exits 0; with several fault bits set the fault message
-can overrun its buffer.
+the schedule; an interrupted chain exits 0.
 .PP
 There is no guard against
 .B sousctl

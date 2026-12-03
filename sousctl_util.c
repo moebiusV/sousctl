@@ -154,29 +154,55 @@ parse_temp(const char *s, bool *ok)
                 unit = (char)toupper((unsigned char)tail[0]);
                 if (tail[1]) return 0;
         }
-        if (unit == 0 || unit == 'C') { *ok = true; }
-        else if (unit == 'F') { val = f_to_c(val); *ok = true; }
-        else return 0;
+        if (unit == 'F')
+                val = f_to_c(val);
+        else if (unit != 0 && unit != 'C')
+                return 0;
+        /* the cooker's range; NaN and infinities fail these too */
+        if (!(val >= 0.0 && val <= TEMP_MAX / 10.0))
+                return 0;
+        *ok = true;
         return (int)round(val * 10.0);
 }
 
 int
 parse_duration(const char *s, bool *ok)
 {
-        int h = 0, m = 0, sec = 0, n;
+        long f[3];
+        int nf = 0;
+        const char *p = s;
         *ok = false;
         if (!s || !*s) return 0;
-        n = sscanf(s, "%d:%d:%d", &h, &m, &sec);
-        if (n == 3)
-                *ok = (m >= 0 && m < 60 && sec >= 0 && sec < 60 && h >= 0);
-        else if (n == 2) {
-                sec = m; m = h; h = 0;
-                *ok = (m >= 0 && sec >= 0 && sec < 60);
-        } else if (n == 1 && strchr(s, ':') == NULL) {
-                m = h; h = 0;
-                *ok = (m >= 0);
+        /* one to three fields of digits, separated by colons, and nothing else */
+        for (;;) {
+                long v = 0;
+                int digits = 0;
+                while (*p >= '0' && *p <= '9' && digits < 7) {
+                        v = v * 10 + (*p++ - '0');
+                        digits++;
+                }
+                if (digits == 0 || (*p >= '0' && *p <= '9'))
+                        return 0;
+                f[nf++] = v;
+                if (*p == '\0')
+                        break;
+                if (*p != ':' || nf == 3)
+                        return 0;
+                p++;
         }
-        return h * 3600 + m * 60 + sec;
+        long secs;
+        if (nf == 3) {                          /* H:MM:SS */
+                if (f[1] >= 60 || f[2] >= 60) return 0;
+                secs = f[0] * 3600 + f[1] * 60 + f[2];
+        } else if (nf == 2) {                   /* M:SS */
+                if (f[1] >= 60) return 0;
+                secs = f[0] * 60 + f[1];
+        } else                                  /* minutes */
+                secs = f[0] * 60;
+        if (secs > DURATION_MAX_MIN * 60L)
+                return 0;
+        *ok = true;
+        return (int)secs;
 }
 
 /* The integer value of DP in a status JSON string: 0, or -1 when absent. */

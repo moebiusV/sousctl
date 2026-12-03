@@ -1289,7 +1289,7 @@ main(int argc, char **argv)
                         bool ok;
                         int t = parse_temp(argv[i++], &ok);
                         if (!ok) {
-                                fprintf(stderr, "error: bad temp '%s'\n",
+                                fprintf(stderr, "error: bad temp '%s' (0 to 96.0 C, 32 to 204.8 F)\n",
                                     argv[i - 1]);
                                 free(phases); return 1;
                         }
@@ -1360,7 +1360,7 @@ main(int argc, char **argv)
                         } else {
                                 ph.start = parse_temp(argv[i++], &ok);
                                 if (!ok) {
-                                        fprintf(stderr, "error: bad temp '%s'\n",
+                                        fprintf(stderr, "error: bad temp '%s' (0 to 96.0 C, 32 to 204.8 F)\n",
                                             argv[i - 1]);
                                         free(phases); return 1;
                                 }
@@ -1368,13 +1368,13 @@ main(int argc, char **argv)
                                 ph.is_hold = (ph.start == ph.end);
                         }
                         if (!ok) {
-                                fprintf(stderr, "error: bad temp '%s'\n",
+                                fprintf(stderr, "error: bad temp '%s' (0 to 96.0 C, 32 to 204.8 F)\n",
                                     argv[i - 1]);
                                 free(phases); return 1;
                         }
                         ph.duration_secs = parse_duration(argv[i++], &ok);
                         if (!ok || ph.duration_secs < 1) {
-                                fprintf(stderr, "error: bad duration '%s'\n",
+                                fprintf(stderr, "error: bad duration '%s' (1 second to 99:59:00, 5999 minutes)\n",
                                     argv[i - 1]);
                                 free(phases); return 1;
                         }
@@ -1403,7 +1403,7 @@ main(int argc, char **argv)
                         ph.is_pause = true;
                         ph.duration_secs = parse_duration(argv[i++], &ok);
                         if (!ok || ph.duration_secs < 1) {
-                                fprintf(stderr, "error: bad duration '%s'\n",
+                                fprintf(stderr, "error: bad duration '%s' (1 second to 99:59:00, 5999 minutes)\n",
                                     argv[i - 1]);
                                 free(phases); return 1;
                         }

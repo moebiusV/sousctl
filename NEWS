@@ -16,6 +16,15 @@ sousctl NEWS
   no guard against a crash of sousctl itself, only the cooker's timer in
   a hold.  BUGS lists what is being fixed.
 
+* Fixed, each with its test: a temperature is checked against the
+  cooker's range, 0 to 96.0 C, and a time against its timer's, 1 second
+  to 99:59:00, and anything but digits and colons is refused (hold 99C
+  was sent as 990; 45x was taken as 45 minutes; a long time overflowed);
+  the fault message never runs past its buffer, whatever bits are set;
+  the cooker's status (dp 102) is found; the MAC lookup terminates what
+  it writes, and works on the BSDs and macOS (it took "?" for the
+  address there).
+
 * make check: sousctl -n over 16 chains, its output compared with what
   it gave when it left seatuya; the functions that need no cooker
   (sousctl_util.c, moved out of sousctl.c unchanged), 56 checks; and

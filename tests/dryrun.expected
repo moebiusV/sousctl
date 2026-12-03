@@ -25,10 +25,8 @@ exit 0
   off (implicit)
 exit 0
 == hold 99C 10
-[dry run]
-  hold  99.0 C  10:00
-  off (implicit)
-exit 0
+error: bad temp '99C' (0 to 96.0 C, 32 to 204.8 F)
+exit 1
 == status
 [dry run] status
 elapsed 0:00:00
@@ -52,13 +50,13 @@ exit 0
   off (implicit)
 exit 0
 == ramp 30C 40C xx
-error: bad duration 'xx'
+error: bad duration 'xx' (1 second to 99:59:00, 5999 minutes)
 exit 1
 == ramp 30C 40C
 error: ramp needs 3 arg(s)
 exit 1
 == hold 50C 0
-error: bad duration '0'
+error: bad duration '0' (1 second to 99:59:00, 5999 minutes)
 exit 1
 == pause 0:30
 [dry run]
@@ -66,7 +64,7 @@ exit 1
   off (implicit)
 exit 0
 == temp 50Q
-error: bad temp '50Q'
+error: bad temp '50Q' (0 to 96.0 C, 32 to 204.8 F)
 exit 1
 == bogus
 error: unknown command 'bogus'

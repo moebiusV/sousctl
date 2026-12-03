@@ -16,6 +16,11 @@
 /* the target is never set more than this above the water (tenths of a degree C) */
 enum { LEAD_MAX = 20 };
 
+/* The cooker's ranges, from its model (seatuya's db/inkbird_sousvide_cooker.device):
+   dp 103, the target, 0 to 960 tenths of a degree C; dp 105, the timer, 0 to 5999
+   minutes.  parse_temp and parse_duration refuse what is outside them. */
+enum { TEMP_MAX = 960, DURATION_MAX_MIN = 5999 };
+
 const char * fault_bits_str(int code, char *buf, size_t bufsz);
 double c_to_f(double);
 double f_to_c(double);
