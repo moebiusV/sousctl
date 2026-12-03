@@ -55,10 +55,13 @@ double f_to_c(double f) { return (f - 32.0) * 5.0 / 9.0; }
 void
 mac_normalise(const char *raw, char *out, size_t outsz)
 {
-        out[0] = '\0';
-        for (const char *p = raw; *p && (size_t)(out - out + strlen(out)) < outsz - 1; p++)
+        size_t n = 0;
+        if (outsz == 0)
+                return;
+        for (const char *p = raw; *p && n < outsz - 1; p++)
                 if (*p != ':' && *p != '-' && *p != ' ' && *p != '\t')
-                        out[strlen(out)] = (char)tolower((unsigned char)*p);
+                        out[n++] = (char)tolower((unsigned char)*p);
+        out[n] = '\0';
 }
 
 /*

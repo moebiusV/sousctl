@@ -156,7 +156,9 @@ main(void)
 	memset(buf, 'x', sizeof buf);
 	buf[sizeof buf - 1] = 0;
 	mac_normalise("AA:BB:CC:DD:EE:FF", buf, sizeof buf);
-	xf("into a buffer that was not zeroed", strcmp(buf, "aabbccddeeff") == 0);
+	ck("into a buffer that was not zeroed", strcmp(buf, "aabbccddeeff") == 0);
+	mac_normalise("00:11:22:33:44:55", buf, 5);
+	ck("cut to the buffer", strcmp(buf, "0011") == 0);
 	ck("/proc/net/arp", arp_finds("192.168.1.50     0x1         0x2         00:11:22:33:44:55     *        eth0", "192.168.1.50"));
 	ck("Windows arp -a", arp_finds("  192.168.1.50          00-11-22-33-44-55     dynamic", "192.168.1.50"));
 	/* the /proc/net/arp pattern matches this line first, and gives "?" as the address */
