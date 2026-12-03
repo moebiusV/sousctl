@@ -161,9 +161,10 @@ main(void)
 	ck("cut to the buffer", strcmp(buf, "0011") == 0);
 	ck("/proc/net/arp", arp_finds("192.168.1.50     0x1         0x2         00:11:22:33:44:55     *        eth0", "192.168.1.50"));
 	ck("Windows arp -a", arp_finds("  192.168.1.50          00-11-22-33-44-55     dynamic", "192.168.1.50"));
-	/* the /proc/net/arp pattern matches this line first, and gives "?" as the address */
-	xf("BSD arp -a", arp_finds("? (192.168.1.50) at 00:11:22:33:44:55 on en0 ifscope [ethernet]", "192.168.1.50"));
+	ck("BSD arp -a", arp_finds("? (192.168.1.50) at 00:11:22:33:44:55 on en0 ifscope [ethernet]", "192.168.1.50"));
 	ck("another MAC: no", !arp_finds("192.168.1.51     0x1         0x2         00:11:22:33:44:56     *        eth0", "x"));
+	ck("macOS arp -a, a host name in front", arp_finds("router.lan (192.168.1.50) at 00:11:22:33:44:55 on en0 ifscope [ethernet]", "192.168.1.50"));
+	ck("Windows, an address with a bad number: no", !arp_finds("  192.168.1.500         00-11-22-33-44-55     dynamic", "x"));
 	ck("a header line: no", !arp_finds("IP address       HW type     Flags       HW address            Mask     Device", "x"));
 
 	printf("replies\n");

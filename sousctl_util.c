@@ -71,6 +71,18 @@ mac_normalise(const char *raw, char *out, size_t outsz)
  *   Windows:    192.168.1.50        00-11-22-33-44-55     dynamic
  * Also handles the /proc/net/arp format for Linux native.
  */
+/* a dotted IPv4 address, four numbers 0 to 255 */
+static bool
+is_ipv4(const char *s)
+{
+        int a, b, c, d, n = -1;
+        if (s[0] < '0' || s[0] > '9')
+                return false;
+        if (sscanf(s, "%3d.%3d.%3d.%3d%n", &a, &b, &c, &d, &n) != 4 || n < 0 || s[n])
+                return false;
+        return a < 256 && b >= 0 && b < 256 && c >= 0 && c < 256 && d >= 0 && d < 256;
+}
+
 bool
 arp_line_match(const char *line, const char *mac_norm, char *ip_out, size_t ipsz)
 {
@@ -79,25 +91,26 @@ arp_line_match(const char *line, const char *mac_norm, char *ip_out, size_t ipsz
 
         /* /proc/net/arp format: IP hw_type flags HW_addr mask device */
         n = sscanf(line, "%63s %*s %*s %63s", ip, hw);
-        if (n == 2 && ip[0] && hw[0]) {
+        if (n == 2 && is_ipv4(ip) && hw[0]) {
                 mac_normalise(hw, hw_norm, sizeof(hw_norm));
                 if (strcmp(mac_norm, hw_norm) == 0) {
-                        strncpy(ip_out, ip, ipsz - 1);
+                        snprintf(ip_out, ipsz, "%s", ip);
                         return true;
                 }
         }
 
         /* Windows `arp -a` format: IP  HW-addr  type */
         n = sscanf(line, "%63s %63s %*s", ip, hw);
-        if (n == 2 && strchr(hw, '-') && ip[0]) {
+        if (n == 2 && strchr(hw, '-') && is_ipv4(ip)) {
                 mac_normalise(hw, hw_norm, sizeof(hw_norm));
                 if (strcmp(mac_norm, hw_norm) == 0) {
-                        strncpy(ip_out, ip, ipsz - 1);
+                        snprintf(ip_out, ipsz, "%s", ip);
                         return true;
                 }
         }
 
         /* macOS/BSD `arp -a` format: ? (ip) at hw on if */
+        ip[0] = '\0';
         {
                 const char *lp = strchr(line, '(');
                 if (lp) {
@@ -111,14 +124,14 @@ arp_line_match(const char *line, const char *mac_norm, char *ip_out, size_t ipsz
                                 }
                         }
                 }
-                if (ip[0]) {
+                if (is_ipv4(ip)) {
                         const char *at = strstr(line, " at ");
                         if (at) {
                                 at += 4;
                                 sscanf(at, "%63s", hw);
                                 mac_normalise(hw, hw_norm, sizeof(hw_norm));
                                 if (strcmp(mac_norm, hw_norm) == 0) {
-                                        strncpy(ip_out, ip, ipsz - 1);
+                                        snprintf(ip_out, ipsz, "%s", ip);
                                         return true;
                                 }
                         }
