@@ -1138,25 +1138,58 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
  */
 static int lock_fd = -1;
 
-static int
-take_lock(const char *device_id, bool quiet_if_busy)
+static void
+lock_path(const char *device_id, char *path, size_t size)
 {
-        char path[600], safe[129], buf[32];
+        char safe[129];
         const char *rt = getenv("XDG_RUNTIME_DIR");
         size_t k;
-        ssize_t n;
 
-        if (lock_fd >= 0)
-                return 0;
         for (k = 0; device_id[k] && k < sizeof(safe) - 1; k++)
                 safe[k] = isalnum((unsigned char)device_id[k])
                     ? device_id[k] : '_';
         safe[k] = '\0';
         if (rt && rt[0] == '/')
-                snprintf(path, sizeof(path), "%s/sousctl-%s.lock", rt, safe);
+                snprintf(path, size, "%s/sousctl-%s.lock", rt, safe);
         else
-                snprintf(path, sizeof(path), "/tmp/sousctl-%lu-%s.lock",
+                snprintf(path, size, "/tmp/sousctl-%lu-%s.lock",
                     (unsigned long)getuid(), safe);
+}
+
+/*
+ * For peek: is another sousctl holding this device's lock?  Its pid goes in
+ * PID.  The lock is looked at, never kept.
+ */
+static bool
+lock_busy(const char *device_id, char *pid, size_t size)
+{
+        char path[600];
+        ssize_t n;
+        bool busy;
+        int fd;
+
+        if (lock_fd >= 0)
+                return false;   /* ours */
+        lock_path(device_id, path, sizeof(path));
+        if ((fd = open(path, O_RDONLY | O_CLOEXEC)) < 0)
+                return false;   /* no lock file: nobody */
+        busy = flock(fd, LOCK_SH | LOCK_NB) != 0;
+        n = pread(fd, pid, size - 1, 0);
+        pid[n > 0 ? n : 0] = '\0';
+        pid[strcspn(pid, "\n")] = '\0';
+        close(fd);              /* drops the shared lock if we got it */
+        return busy;
+}
+
+static int
+take_lock(const char *device_id, bool quiet_if_busy)
+{
+        char path[600], buf[32];
+        ssize_t n;
+
+        if (lock_fd >= 0)
+                return 0;
+        lock_path(device_id, path, sizeof(path));
 
         int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
         if (fd < 0) {
@@ -1206,6 +1239,8 @@ usage(const char *prog)
 "\n"
 "Commands (chain SoX-style):\n"
 "  status                display all data points\n"
+"  peek                  status without the lock: works while another\n"
+"                        sousctl runs, which may miss a command meanwhile\n"
 "  read                  read current temperature\n"
 "  temp TEMP             set target temperature\n"
 "  ramp START END TIME   linear temperature ramp\n"
@@ -1314,6 +1349,29 @@ main(int argc, char **argv)
         i = optind;
         while (i < argc) {
                 const char *cmd = argv[i++];
+
+                if (strcmp(cmd, "peek") == 0) {
+                        if (dry_run) {
+                                tprintf("[dry run] peek\n"); continue;
+                        }
+                        /* read-only, and deliberately past the lock: the
+                           cooker serves one connection well, so the sousctl
+                           holding it may miss a command while this runs */
+                        char pid[32];
+                        if (lock_busy(cfg.device_id, pid, sizeof(pid)))
+                                fprintf(stderr, "note: sousctl (pid %s) is"
+                                    " controlling this cooker; peeking"
+                                    " anyway\n", pid);
+                        tuya_device_t *d = tuya_create(cfg.device_id,
+                            cfg.ip, cfg.local_key, cfg.version);
+                        if (!d) {
+                                fprintf(stderr, "error: connect failed\n");
+                                free(phases); return 1;
+                        }
+                        cmd_status(d);
+                        tuya_disconnect(d); tuya_destroy(d);
+                        continue;
+                }
 
                 if (strcmp(cmd, "status") == 0) {
                         if (dry_run) {

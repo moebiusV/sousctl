@@ -51,6 +51,18 @@ Override the device IP address from the config file.
 Connect, read all data points, display them in human-readable form,
 and disconnect.  Does not modify device state.
 .TP
+.B peek
+The same as
+.BR status ,
+but without the lock (see SAFETY), so it works while another
+.B sousctl
+is running a ramp or hold, and says so.  The cooker serves one connection
+well: the running
+.B sousctl
+may miss a command while
+.B peek
+is connected, which its read-back then re-sends.
+.TP
 .B read
 Connect, read the current temperature (DP 104), print it in
 both Celsius and Fahrenheit, and disconnect.
@@ -156,7 +168,9 @@ exits; a second
 for the same device refuses to start and names the process holding it,
 except
 .BR off ,
-which warns and is sent anyway.
+which warns and is sent anyway, and
+.BR peek ,
+which only reads.
 .SH SIGNALS
 .BR SIGINT ,
 .B SIGTERM
