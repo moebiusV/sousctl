@@ -24,14 +24,14 @@
  * Time: M:SS, HH:MM:SS, or bare minutes.
  *   Examples: 5:00  1:30:00  45
  *
- * Reads device credentials from $XDG_CONFIG_HOME/seatuya/config
- * (defaults to ~/.config/seatuya/config), INI-style:
+ * Reads device credentials from $XDG_CONFIG_HOME/seatuya/seatuya.conf
+ * (defaults to ~/.config/seatuya/seatuya.conf), TOML, seatuya.conf(5):
  *
  *   [sousvide]
- *   device_id = <your device id>
- *   local_key = <your local key>
- *   ip        = <device IP or hostname>
- *   version   = 3.5
+ *   device_id = "<your device id>"
+ *   local_key = "<your local key>"
+ *   ip        = "<device IP or hostname>"
+ *   version   = "3.5"
  *
  * Copyright (c) 2026, David Walther <david@clearbrookdistillery.com>
  * BSD-2-Clause
@@ -221,60 +221,35 @@ struct config {
 static int
 read_config(const char *path, struct config *cfg)
 {
-        FILE *fp;
-        char line[512];
-        int in_section = 0;
+        static const char *const keys[] = {
+                "device_id", "local_key", "ip", "mac", "version",
+        };
+        char *dst[] = { cfg->device_id, cfg->local_key, cfg->ip, cfg->mac,
+            cfg->version };
+        const size_t size[] = { sizeof(cfg->device_id), sizeof(cfg->local_key),
+            sizeof(cfg->ip), sizeof(cfg->mac), sizeof(cfg->version) };
+        tuya_conf_t *conf;
+        const char *v;
+        size_t i;
 
         memset(cfg, 0, sizeof(*cfg));
         strncpy(cfg->version, "3.5", sizeof(cfg->version) - 1);
 
-        fp = fopen(path, "r");
-        if (!fp) {
-                fprintf(stderr, "error: cannot open %s: ", path);
-                perror(NULL);
+        /* seatuya.conf(5), read by the parser hbnf generates in libseatuya */
+        conf = tuya_conf_load(path);
+        if (tuya_conf_error(conf) != NULL) {
+                fprintf(stderr, "error: %s\n", tuya_conf_error(conf));
+                tuya_conf_free(conf);
                 return -1;
         }
-
-        while (fgets(line, sizeof(line), fp)) {
-                char *nl = strchr(line, '\n');
-                if (nl) *nl = '\0';
-                if (line[0] == '#' || line[0] == ';' || line[0] == '\0')
-                        continue;
-                if (line[0] == '[') {
-                        in_section = (strstr(line, "[sousvide]") != NULL);
-                        continue;
-                }
-                if (!in_section) continue;
-
-                char *eq = strchr(line, '=');
-                if (!eq) continue;
-                *eq = '\0';
-
-                char *key = line;
-                while (*key == ' ' || *key == '\t') key++;
-                char *ke = eq - 1;
-                while (ke > key && (*ke == ' ' || *ke == '\t')) *ke-- = '\0';
-
-                char *val = eq + 1;
-                while (*val == ' ' || *val == '\t') val++;
-
-                if (strcmp(key, "device_id") == 0)
-                        strncpy(cfg->device_id, val, sizeof(cfg->device_id) - 1);
-                else if (strcmp(key, "local_key") == 0)
-                        strncpy(cfg->local_key, val, sizeof(cfg->local_key) - 1);
-                else if (strcmp(key, "ip") == 0)
-                        strncpy(cfg->ip, val, sizeof(cfg->ip) - 1);
-                else if (strcmp(key, "mac") == 0)
-                        strncpy(cfg->mac, val, sizeof(cfg->mac) - 1);
-                else if (strcmp(key, "version") == 0)
-                        strncpy(cfg->version, val, sizeof(cfg->version) - 1);
-        }
-
-        fclose(fp);
+        for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
+                if ((v = tuya_conf_get(conf, "sousvide", keys[i])) != NULL)
+                        strncpy(dst[i], v, size[i] - 1);
+        tuya_conf_free(conf);
 
         if (!cfg->device_id[0] || !cfg->local_key[0] || !cfg->ip[0]) {
                 fprintf(stderr, "error: missing device_id, local_key, or ip"
-                    " in %s\n", path);
+                    " in [sousvide] of %s\n", path);
                 return -1;
         }
 
@@ -1095,7 +1070,7 @@ usage(const char *prog)
 "Usage: %s [-v] [-n] [-c FILE] COMMAND [ARGS] [COMMAND [ARGS]] ...\n"
 "\n"
 "Local Tuya controller for Inkbird sous vide cookers.\n"
-"Reads credentials from $XDG_CONFIG_HOME/seatuya/config [sousvide].\n"
+"Reads credentials from [sousvide] in $XDG_CONFIG_HOME/seatuya/seatuya.conf.\n"
 "\n"
 "Commands (chain SoX-style):\n"
 "  status                display all data points\n"
@@ -1142,24 +1117,27 @@ main(int argc, char **argv)
         start_time = time(NULL);
         const char *prog = progname(argv[0]);
         int opt, i;
-        char config_path[512];
-        bool dry_run = false;
+        char config_path[512], config_dir[480];
+        bool dry_run = false, config_from_cli = false;
 
         {
                 const char *xdg = getenv("XDG_CONFIG_HOME");
-                if (xdg && xdg[0])
-                        snprintf(config_path, sizeof(config_path),
-                            "%s/seatuya/config", xdg);
+                if (xdg && xdg[0] == '/')   /* XDG: a relative path is ignored */
+                        snprintf(config_dir, sizeof(config_dir),
+                            "%s/seatuya", xdg);
                 else
-                        snprintf(config_path, sizeof(config_path),
-                            "%s/.config/seatuya/config",
+                        snprintf(config_dir, sizeof(config_dir),
+                            "%s/.config/seatuya",
                             getenv("HOME") ? getenv("HOME") : ".");
+                snprintf(config_path, sizeof(config_path), "%s/seatuya.conf",
+                    config_dir);
         }
 
         while ((opt = getopt(argc, argv, "+c:i:nhv")) != -1) {
                 switch (opt) {
                 case 'c': strncpy(config_path, optarg,
-                            sizeof(config_path) - 1); break;
+                            sizeof(config_path) - 1);
+                          config_from_cli = true; break;
                 case 'i': strncpy(override_ip, optarg,
                             sizeof(override_ip) - 1); break;
                 case 'n': dry_run = true; break;
@@ -1171,6 +1149,15 @@ main(int argc, char **argv)
         }
 
         if (optind >= argc) { usage(prog); return 1; }
+
+        if (!config_from_cli && access(config_path, F_OK) != 0) {
+                char old[600];
+                snprintf(old, sizeof(old), "%s/config", config_dir);
+                if (access(old, F_OK) == 0)
+                        fprintf(stderr, "note: %s is no longer read; its"
+                            " settings go in %s, see seatuya.conf(5)\n",
+                            old, config_path);
+        }
 
         struct config cfg;
         if (read_config(config_path, &cfg) != 0) return 1;

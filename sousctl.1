@@ -8,15 +8,25 @@ sousctl \- local Tuya controller for Inkbird sous vide cookers
 .SH DESCRIPTION
 .B sousctl
 controls an Inkbird sous vide cooker over the local network using the
-Tuya protocol.  It reads device credentials from
-\fB$XDG_CONFIG_HOME/seatuya/config\fR (defaults to
-\fB~/.config/seatuya/config\fR), an INI-style file with a
-\fB[sousvide]\fR section containing
+Tuya protocol.  It reads device credentials from the
+\fB[sousvide]\fR table of
+\fB$XDG_CONFIG_HOME/seatuya/seatuya.conf\fR (defaults to
+\fB~/.config/seatuya/seatuya.conf\fR), a TOML file described in
+.BR seatuya.conf (5):
 .IR device_id ,
 .IR local_key ,
-.IR ip ,
+.I ip
+(all three needed),
+.IR mac ,
 and
-.IR version .
+.I version
+(default 3.5).
+The INI file
+.I config
+that earlier versions read in the same directory is no longer read;
+.B sousctl
+says so when it finds it and no
+.IR seatuya.conf .
 .PP
 Commands chain SoX-style: each command consumes its own arguments,
 then the next word is the next command.  Power-off is implicit at the
@@ -31,7 +41,7 @@ Dry run.  Prints the schedule without connecting to the device.
 .TP
 \fB\-c\fR \fIFILE\fR
 Path to the config file (default:
-.IR ~/.config/seatuya/config ).
+.IR ~/.config/seatuya/seatuya.conf ).
 .TP
 \fB\-i\fR \fIIP\fR
 Override the device IP address from the config file.
@@ -109,11 +119,14 @@ Duration arguments accept several forms.
 .fi
 .SH FILES
 .TP
-.I ~/.config/seatuya/config
-Default device credentials.
-.TP
-.I $XDG_CONFIG_HOME/seatuya/config
-XDG-compliant location, checked first.
+.I $XDG_CONFIG_HOME/seatuya/seatuya.conf
+Device credentials, see
+.BR seatuya.conf (5).
+When
+.B XDG_CONFIG_HOME
+is unset, empty or not an absolute path,
+.I ~/.config/seatuya/seatuya.conf
+is read.
 .SH SIGNALS
 .B sousctl
 installs handlers for
@@ -125,6 +138,7 @@ that power off the device before exiting.  An
 handler provides a second layer of protection for normal exit paths.
 .SH SEE ALSO
 .BR seatuya (3),
+.BR seatuya.conf (5),
 .BR tinytuya (1),
 .BR sousvide-ramp.lsp (1)
 .SH AUTHORS

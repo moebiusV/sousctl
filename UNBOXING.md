@@ -115,15 +115,17 @@ The MAC is listed in the IoT console device detail page and in
 
 ## 5. Write the config file
 
-Create `~/.config/seatuya/config`:
+Create `$XDG_CONFIG_HOME/seatuya/seatuya.conf` (that is
+`~/.config/seatuya/seatuya.conf` when `XDG_CONFIG_HOME` is not set), a TOML
+file described in `seatuya.conf(5)`, readable by you only (`chmod 600`):
 
-```ini
+```toml
 [sousvide]
-device_id = eb1234567890abcdef012345
-local_key = a1B2c3D4e5F6g7H8
-mac       = aa:bb:cc:dd:ee:ff
-ip        = 192.168.1.100
-version   = 3.5
+device_id = "eb1234567890abcdef012345"
+local_key = "a1B2c3D4e5F6g7H8"
+mac       = "aa:bb:cc:dd:ee:ff"
+ip        = "192.168.1.100"
+version   = "3.5"
 ```
 
 - `version` must be **3.5**.  The ISV-300W speaks protocol 3.5, not
@@ -131,9 +133,13 @@ version   = 3.5
 - `mac` is optional but recommended — `resolve-mac.sh` uses it to
   update the IP when DHCP changes it.
 - The `&` in the local key is a literal ampersand, not an HTML entity.
-  If you copy-paste from the wizard's JSON output you may get the
-  Unicode escape `&` instead.  The config file needs the actual
-  `&` character (16 bytes total).  Verify with `xxd keyfile`.
+  The wizard's JSON output may show it as the escape `\u0026`; in the
+  double-quoted TOML string that escape means `&` too, so either form
+  gives the same 16-byte key.  A backslash or a double quote in a key must
+  be written `\\` or `\"`, or put the key in single quotes, which take it
+  as written.
+- Earlier versions read an INI file `config` in the same directory.  It is
+  no longer read; `sousctl` says so if it finds one and no `seatuya.conf`.
 
 ## 6. Test the connection
 
