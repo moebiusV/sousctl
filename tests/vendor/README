@@ -1,0 +1,5 @@
+aes.c aes.h   tiny-AES-c, https://github.com/kokke/tiny-AES-c, the Unlicense
+              (public domain): unlicense.txt.  Unmodified; copied from
+              seatuya2's vendor/.  Used only by tests/fakecooker.c, for
+              the AES-128-ECB of Tuya protocol 3.3, built with -DCBC=0
+              -DCTR=0 (ECB only).

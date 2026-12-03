@@ -17,7 +17,14 @@ sousctl NEWS
   a hold.  BUGS lists what is being fixed.
 
 * make check: sousctl -n over 16 chains, its output compared with what
-  it gave when it left seatuya.
+  it gave when it left seatuya; the functions that need no cooker
+  (sousctl_util.c, moved out of sousctl.c unchanged), 56 checks; and
+  sousctl against a pretend ISV-300W (tests/fakecooker.c, protocol 3.3
+  on 127.0.0.1:6668): status, read, temp and its read-back, a target
+  the cooker drops and sousctl re-sends, off, a hold, the lock and
+  peek during it, SIGTERM.  make check-slow adds a target never taken
+  (ALARM, power off, exit 1) and E2 in a hold.  Where sousctl is wrong
+  today, a test states what it should do, as an expected failure.
 
 What sousctl did in seatuya (from its history)
 

@@ -37,7 +37,8 @@ sousctl needs seatuya installed.  Then
 
     ./configure && make && make check && make install
 
-INSTALL has the details.  `make check` needs no cooker and no network.
+INSTALL has the details.  `make check` needs no cooker and no network:
+it runs sousctl against a pretend cooker on this machine.
 
 ## Status
 

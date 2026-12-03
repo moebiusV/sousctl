@@ -8,3 +8,5 @@
 *.o
 /sousctl-*.tar.gz
 /test_util
+/fakecooker
+/test_fake.d/

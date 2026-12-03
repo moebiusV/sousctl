@@ -26,8 +26,13 @@ sousctl: sousctl.c sousctl_util.c sousctl_util.h config.h
 test_util: tests/test_util.c sousctl_util.c sousctl_util.h config.h
 	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_util.c sousctl_util.c -lm
 
-# every test; none touches a cooker or the network
-check: sousctl test_util
+# the pretend cooker the tests talk to (tests/fakecooker.c), on 127.0.0.1:6668
+fakecooker: tests/fakecooker.c tests/vendor/aes.c tests/vendor/aes.h config.h
+	$(CC) $(CPPFLAGS) -Itests -DCBC=0 -DCTR=0 $(CFLAGS) -o $@ tests/fakecooker.c tests/vendor/aes.c
+
+# every test; none touches a real cooker or the network beyond this machine.
+# check-slow adds the cases that take minutes (a target never taken, E2).
+check: sousctl test_util fakecooker
 	@failed=0; \
 	if ./test_util > test_util.log 2>&1; \
 	then echo "PASS: test_util ($$(tail -n 1 test_util.log))"; \
@@ -35,7 +40,14 @@ check: sousctl test_util
 	if sh tests/dryrun.sh ./sousctl > test_dryrun.log 2>&1; \
 	then echo "PASS: dry runs ($$(tail -n 1 test_dryrun.log))"; \
 	else echo "FAIL: dry runs (see test_dryrun.log)"; failed=1; fi; \
+	sh tests/fake.sh ./sousctl ./fakecooker $(SLOW) > test_fake.log 2>&1; r=$$?; \
+	if [ $$r -eq 0 ]; then echo "PASS: the fake cooker ($$(tail -n 1 test_fake.log))"; \
+	elif [ $$r -eq 77 ]; then echo "SKIP: the fake cooker ($$(tail -n 1 test_fake.log))"; \
+	else echo "FAIL: the fake cooker (see test_fake.log)"; failed=1; fi; \
 	exit $$failed
+
+check-slow:
+	$(MAKE) check SLOW=slow
 
 install: all
 	$(INSTALL) -d $(DESTDIR)$(bindir) $(DESTDIR)$(mandir)/man1 $(DESTDIR)$(docdir)
@@ -48,7 +60,8 @@ uninstall:
 	for f in $(DOCS); do rm -f $(DESTDIR)$(docdir)/$$f; done
 
 clean:
-	rm -f sousctl test_util *.o *.log
+	rm -f sousctl test_util fakecooker *.o *.log
+	rm -rf test_fake.d
 
 distclean: clean
 	rm -f Makefile config.h config.status config.log
@@ -59,4 +72,4 @@ dist:
 	git archive --format=tar --prefix=sousctl-$(VERSION)/ HEAD | gzip -9 > sousctl-$(VERSION).tar.gz
 	@echo sousctl-$(VERSION).tar.gz
 
-.PHONY: all check install uninstall clean distclean dist
+.PHONY: all check check-slow install uninstall clean distclean dist

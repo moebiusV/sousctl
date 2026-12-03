@@ -25,7 +25,12 @@ make's targets
 --------------
 
   all                     sousctl (the default)
-  check                   the tests; none needs a cooker or the network
+  check                   the tests; none needs a cooker or the network.
+                          They talk to a pretend cooker (tests/fakecooker.c)
+                          on 127.0.0.1:6668, and are skipped when that port
+                          is taken.  About two minutes.
+  check-slow              check, and the cases that take minutes more: a
+                          target the cooker never takes, E2 in a hold
   install, uninstall      DESTDIR is honoured
   clean, distclean        distclean also removes what configure made
   dist                    sousctl-VERSION.tar.gz of what git holds at HEAD
