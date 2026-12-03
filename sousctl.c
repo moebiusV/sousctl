@@ -111,6 +111,19 @@ enum inkbird_dps {
 static const int DPS_TOLERANCE     = 5;
 static const int POLL_INTERVAL_SEC = 60;
 
+/* Windup guards (2026-12-03).  A big load (July: some 40 L) cannot follow a
+   ramp: the cooker runs flat out with the water far below its target, its
+   PID's integral piles up, and when the water arrives the cooker keeps
+   heating -- even after the target is lowered -- until it has overshot.
+   Two guards, in Celsius * 10:
+     LEAD_MAX   the target is never set more than this above the water, so
+                the cooker never sees a large error to wind up on;
+     OVERSHOOT_GUARD  in a hold, water this far over the target turns the
+                heater off until it is back at the target (which very
+                likely also clears the cooker's accumulated integral). */
+static const int LEAD_MAX          = 20;
+static const int OVERSHOOT_GUARD   = 5;
+
 /* Fault recovery: probe backoff schedule in seconds, capped at last value.
    E2 (dry-run / low-water) is auto-recoverable with unlimited attempts.
    Non-E2 faults get at most MAX_NON_E2_PROBES attempts then alarm. */
@@ -782,10 +795,21 @@ shutdown:
  * Monitors for device faults (low water, etc.) and auto-recovers.
  * No timeout -- if the heater is slow, we wait.  SIGINT to abort.
  */
+/* WANT, or no more than LEAD_MAX above the water when it is below that
+   (ACTUAL < 0: not known, so WANT) */
+static int
+lead_limited(int want, int actual)
+{
+        if (actual >= 0 && want > actual + LEAD_MAX)
+                return actual + LEAD_MAX;
+        return want;
+}
+
 static void
 wait_for_temp(tuya_device_t *d, int target_c_x10)
 {
         int first = 1;
+        int last_set = -1;     /* not known: a ramp may have left a lead-limited one */
         /* Let device stabilise after power-on / set_temp before
            polling — avoids false E2 trigger on transitional 107. */
         sleep(5);
@@ -816,6 +840,8 @@ wait_for_temp(tuya_device_t *d, int target_c_x10)
                         continue;
                 }
                 if (abs(current - target_c_x10) <= DPS_TOLERANCE) {
+                        if (last_set != target_c_x10)
+                                set_temp(d, target_c_x10);
                         vlog("reached %.1f C\n", current / 10.0);
                         return;
                 }
@@ -823,6 +849,17 @@ wait_for_temp(tuya_device_t *d, int target_c_x10)
                         vlog("waiting for water to reach %.1f C...\n",
                             target_c_x10 / 10.0);
                         first = 0;
+                }
+                {
+                        int want = lead_limited(target_c_x10, current);
+                        if (want != last_set) {
+                                if (want != target_c_x10)
+                                        vlog("  lead limited: target %.1f C"
+                                            " (water %.1f C)\n",
+                                            want / 10.0, current / 10.0);
+                                set_temp(d, want);
+                                last_set = want;
+                        }
                 }
                 vlog("current %.1f C, target %.1f C (delta %.1f)\n",
                     current / 10.0, target_c_x10 / 10.0,
@@ -1002,6 +1039,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                         int hold_elapsed = 0;
                         int cold_since = -1;
                         int cold_max_delta = 0;
+                        int guard_off = 0;  /* heater off for overshoot */
 
                         while (hold_elapsed < ph->duration_secs) {
                                 int chunk = POLL_INTERVAL_SEC;
@@ -1029,6 +1067,37 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
 
                                 if (actual < 0) continue;
 
+                                /* overshoot guard: heater off while the
+                                   water is over, on again at the target */
+                                if (!guard_off
+                                    && actual > ph->start + OVERSHOOT_GUARD) {
+                                        tprintf("  ! %.1f C, %.1f C over"
+                                            " target: heater off until it"
+                                            " falls back\n", actual / 10.0,
+                                            (actual - ph->start) / 10.0);
+                                        char *r = tuya_turn_off(d, DPS_POWER);
+                                        if (r) tuya_free_string(r);
+                                        guard_off = 1;
+                                        continue;
+                                }
+                                if (guard_off) {
+                                        if (actual > ph->start)
+                                                continue;
+                                        int left = (ph->duration_secs
+                                            - hold_elapsed) / 60;
+                                        if (left < 1) left = 1;
+                                        tprintf("  back to %.1f C: heater"
+                                            " on\n", actual / 10.0);
+                                        char *r = tuya_turn_on(d, DPS_POWER);
+                                        if (r) tuya_free_string(r);
+                                        set_temp(d, ph->start);
+                                        r = tuya_set_value_int(d, DPS_TIMER,
+                                            left);
+                                        if (r) tuya_free_string(r);
+                                        guard_off = 0;
+                                        continue;
+                                }
+
                                 int delta = ph->start - actual;
                                 if (delta > 20) {
                                         if (cold_since < 0) {
@@ -1051,6 +1120,13 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                                         cold_max_delta = 0;
                                 }
                         }
+                        /* a following phase needs the heater the guard
+                           switched off; at the end of the chain it is
+                           switched off anyway */
+                        if (guard_off && !g_interrupted) {
+                                char *r = tuya_turn_on(d, DPS_POWER);
+                                if (r) tuya_free_string(r);
+                        }
                 } else {
                         vlog("phase %d: ramp %.1f -> %.1f C over %d:%02d"
                             " (%d steps)\n",
@@ -1063,7 +1139,8 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                             ph->duration_secs / 60, ph->duration_secs % 60,
                             steps, step_d / 10.0);
 
-                        set_temp(d, ph->start);
+                        set_temp(d, lead_limited(ph->start,
+                            read_current_temp(d)));
 
                         for (int i = 1; i <= steps; i++) {
                                 int target = ph->start
@@ -1079,13 +1156,16 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                                 sleep(60);
                                 if (g_interrupted) break;
                                 tuya_reconnect(d);
-                                set_temp(d, target);
                                 int actual = read_current_temp(d);
+                                int set = lead_limited(target, actual);
+                                set_temp(d, set);
                                 if (actual >= 0) {
                                         vlog("target %.1f C,"
                                             " actual %.1f C%s\n",
                                             target / 10.0, actual / 10.0,
-                                            (abs(actual - target)
+                                            set != target
+                                                ? " (lead limited)"
+                                                : (abs(actual - target)
                                                 > DPS_TOLERANCE)
                                                 ? " (catching up)" : "");
                                 }
@@ -1127,9 +1207,9 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
 /* ------------------------------------------------------------------ */
 
 /*
- * The cooker serves one connection well; a second sousctl (or one left
- * running from an earlier session) makes the device ignore commands
- * without a word.  A lock file per device, held until exit, keeps a second
+ * The cooker answers a second connection too (tested 2026-12-03), so a
+ * second sousctl (or one left running from an earlier session) would be
+ * obeyed as well and fight over the target.  A lock file per device, held until exit, keeps a second
  * one out: $XDG_RUNTIME_DIR/sousctl-DEVICE.lock, or /tmp/sousctl-UID-DEVICE.lock
  * when XDG_RUNTIME_DIR is unset or relative.
  *

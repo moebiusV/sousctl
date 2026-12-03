@@ -159,8 +159,9 @@ prints an ALARM, powers the cooker off and exits with status 1.
 .PP
 Only one
 .B sousctl
-may talk to a cooker at a time: the device serves one connection well and
-silently ignores commands from a second.  A lock file per device is held
+may talk to a cooker at a time.  The ISV-300W answers a second connection
+(tested 2026-12-03), so two programs would both be obeyed and fight over the
+target.  A lock file per device is held
 until
 .B sousctl
 exits; a second
@@ -171,6 +172,20 @@ except
 which warns and is sent anyway, and
 .BR peek ,
 which only reads.
+.PP
+A big load cannot follow a ramp: the cooker then heats flat out far below its
+target, its controller's error piles up, and when the water arrives it keeps
+heating, even after the target is lowered, until it has overshot by several
+degrees.  Two guards stop this.  The target sent to the cooker is never more
+than 2.0\ \(deC above the water, in a ramp and while waiting for a
+.BR temp ,
+.B hold
+or the end of a ramp to be reached; the ramp then runs as fast as the load
+allows, as it would anyway.  In a
+.BR hold ,
+water more than 0.5\ \(deC over the target switches the heater off until it
+is back at the target; then the heater, the target and the cooker's timer
+are set again.
 .SH SIGNALS
 .BR SIGINT ,
 .B SIGTERM
