@@ -1,14 +1,14 @@
-.TH SOUSCTL 1 "2026-07-13" "seatuya 0.2.0" "User Commands"
+.TH SOUSCTL 1 "2026-12-03" "sousctl 0.9.0" "User Commands"
 .SH NAME
 sousctl \- local Tuya controller for Inkbird sous vide cookers
 .SH SYNOPSIS
 .B sousctl
-[\fB\-v\fR] [\fB\-n\fR] [\fB\-c\fR \fIFILE\fR] [\fB\-i\fR \fIIP\fR]
+[\fB\-hnv\fR] [\fB\-c\fR \fIFILE\fR] [\fB\-i\fR \fIIP\fR]
 \fICOMMAND\fR [\fIARGS\fR] [\fICOMMAND\fR [\fIARGS\fR]] ...
 .SH DESCRIPTION
 .B sousctl
 controls an Inkbird sous vide cooker over the local network using the
-Tuya protocol.  It reads device credentials from the
+Tuya protocol, through the seatuya library.  It reads device credentials from the
 \fB[sousvide]\fR table of
 \fB$XDG_CONFIG_HOME/seatuya/seatuya.conf\fR (defaults to
 \fB~/.config/seatuya/seatuya.conf\fR), a TOML file described in
@@ -29,15 +29,46 @@ says so when it finds it and no
 .IR seatuya.conf .
 .PP
 Commands chain SoX-style: each command consumes its own arguments,
-then the next word is the next command.  Power-off is implicit at the
-end of every chain and on crash or interrupt.
+then the next word is the next command.
+.PP
+There are two kinds of command.
+.BR status ,
+.BR peek ,
+.BR read ,
+.BR off ,
+and a
+.B temp
+that comes before any
+.BR ramp ,
+.B hold
+or
+.BR pause ,
+run as soon as they are read, each on a connection of its own.
+.BR ramp ,
+.BR hold ,
+.BR pause ,
+and a
+.B temp
+after one of them, are a schedule: it runs when the whole chain has been
+read, and the cooker is powered off when it ends or is interrupted.
+So in
+.B "sousctl ramp 25C 50C 30:00 off"
+the
+.B off
+runs first, and a mistake late in a chain is found only after the
+commands before it have run.
+(This is to change: see BUGS.)
 .SH OPTIONS
+.TP
+\fB\-h\fR
+Print the usage and exit.
 .TP
 \fB\-v\fR
 Verbose.  Prints timestamped action log to standard error.
 .TP
 \fB\-n\fR
-Dry run.  Prints the schedule without connecting to the device.
+Dry run.  Prints what would be done without connecting to the device.
+The configuration file must still be readable.
 .TP
 \fB\-c\fR \fIFILE\fR
 Path to the config file (default:
@@ -45,6 +76,15 @@ Path to the config file (default:
 .TP
 \fB\-i\fR \fIIP\fR
 Override the device IP address from the config file.
+Without it, when the configuration gives a
+.IR mac ,
+.B sousctl
+looks the address up in the ARP table
+.RI ( /proc/net/arp ,
+then
+.BR "arp \-a" ,
+then, under WSL, Windows'
+.BR "arp \-a" ).
 .SH COMMANDS
 .TP
 .B status
@@ -68,8 +108,12 @@ Connect, read the current temperature (DP 104), print it in
 both Celsius and Fahrenheit, and disconnect.
 .TP
 \fBtemp\fR \fITEMP\fR
-Set the target temperature.  Connects, sends the value,
-disconnects.  Does not power on the device.
+Set the target temperature: power the cooker on, send the target and
+read it back (see SAFETY).  When more commands follow, it waits until the
+water reaches the target.  A
+.B temp
+alone leaves the cooker heating; the other commands' implicit power-off
+does not apply to it.
 .TP
 \fBramp\fR \fISTART\fR \fIEND\fR \fITIME\fR
 Linear temperature ramp.  The target is adjusted once per minute
@@ -94,8 +138,14 @@ Equivalent to
 .B ramp
 with equal start and end.
 .TP
+\fBpause\fR \fITIME\fR
+Wait for
+.IR TIME ,
+leaving the cooker as it is.
+.TP
 .B off
-Power off the device.  (Implicit at end of every chain.)
+Power off the device, confirmed by reading DP 101 back.  Implicit at the
+end of a schedule.
 .SH TEMPERATURE FORMAT
 Temperature arguments accept an optional unit suffix.
 The default unit is Celsius.
@@ -197,12 +247,30 @@ powered off, confirmed by reading DP 101 back.  A second
 exits at once.
 .B SIGPIPE
 is ignored, so a closed output pipe does not stop the power-off.
+.SH EXIT STATUS
+0 when the chain ran, also when it was interrupted (see BUGS); 1 on an
+error in the chain, a failed connection, or a target the cooker never
+confirmed.
+.SH BUGS
+Being fixed, each with a test (NEWS): the immediate commands run before
+the schedule; nothing checks a temperature or a time against the
+cooker's ranges (0 to 96.0\ \(deC, a timer of at most 5999 minutes); an
+interrupted chain exits 0; with several fault bits set the fault message
+can overrun its buffer.
+.PP
+There is no guard against
+.B sousctl
+itself crashing: the cooker keeps heating.  In a
+.B hold
+its own timer (DP 105) is set, and turns it off when the hold should have
+ended; a ramp has no such backstop.
 .SH SEE ALSO
 .BR seatuya (3),
 .BR seatuya.conf (5),
-.BR tinytuya (1),
-.BR sousvide-ramp.lsp (1)
+.BR tinytuya (1);
+.I UNBOXING.md
+in sousctl's documentation, from a new cooker to its first ramp.
 .SH AUTHORS
-David Walther <\fIdavid@clearbrookdistillery.com\fR>.
+David Walther.
 .SH LICENSE
-BSD 2-Clause.
+ISC.

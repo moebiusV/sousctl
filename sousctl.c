@@ -33,10 +33,10 @@
  *   ip        = "<device IP or hostname>"
  *   version   = "3.5"
  *
- * Copyright (c) 2026, David Walther <david@clearbrookdistillery.com>
- * BSD-2-Clause
+ * Copyright (c) 2026 David Walther.  ISC licence: see COPYING.
  */
 
+#include "config.h"   /* first: the feature-test macros configure chose */
 #include <seatuya.h>
 
 #include <ctype.h>

@@ -1,0 +1,16 @@
+ramp 25C 50C 30:00 hold 50C 30:00
+temp 55C hold 55C 1:00:00
+ramp 20C 85C 60:00
+ramp 68F 122F 45 hold 122F 1:30:00 pause 5:00 temp 37.5 off
+hold 99C 10
+status
+peek
+read
+off
+read ramp 40C 40C 10
+ramp 30C 40C xx
+ramp 30C 40C
+hold 50C 0
+pause 0:30
+temp 50Q
+bogus

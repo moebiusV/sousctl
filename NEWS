@@ -1,0 +1,31 @@
+sousctl NEWS
+
+0.9.0 (not yet released)
+
+* sousctl leaves seatuya for a package of its own, with the 30 commits of
+  its history (its LAN address and MAC in old comments masked).  It
+  behaves as seatuya's sousctl of 2026-12-03 did.
+
+* GNU packaging: configure (--with-seatuya), make install, uninstall,
+  check, dist; README, INSTALL, AUTHORS, COPYING, ChangeLog, POLICIES.
+  The licence is ISC (it was BSD-2-Clause).
+
+* sousctl(1) now says what the code does: pause and -h are documented;
+  temp powers the cooker on, waits when more follows, and alone leaves
+  it heating; the immediate commands run before the schedule; there is
+  no guard against a crash of sousctl itself, only the cooker's timer in
+  a hold.  BUGS lists what is being fixed.
+
+* make check: sousctl -n over 16 chains, its output compared with what
+  it gave when it left seatuya.
+
+What sousctl did in seatuya (from its history)
+
+* 2026-12-03: windup guards (the target leads the water by at most
+  2.0 C; in a hold, 0.5 C over turns the heater off); peek; one sousctl
+  per cooker (a lock file); every target read back and resent; power-off
+  on SIGHUP; seatuya.conf (TOML) in place of the INI file config.
+* 2026-07: the fault bits of dp 107 decoded, with recovery from E2;
+  verified power-off; timestamps on every line; success or FAILED on
+  every command; the -i option and the MAC lookup.
+* 2026-03: sousvide-ramp became sousctl: a SoX-style chain of commands.

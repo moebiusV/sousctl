@@ -1,0 +1,53 @@
+sousctl POLICIES
+================
+
+The rules sousctl is built by, in the author's words where they survive,
+with the date each was decided.  They come from seatuya's POLICIES
+(section 7, "sousctl, the model client", and the rules for every
+project), where sousctl lived until 2026-12-03.  A decision is a
+decision even when its details are not worked out: the unfinished part
+is marked "details tbd".
+
+The program
+
+1  A SoX-style chain of commands; each line timestamped and ending in
+   "success" or "FAILED"; raw JSON only with -v/--debug (2026-07-19..27).
+2  Power off on exit, on ^C and on a crash; verify every target by
+   reading it back (2026-07; 2026-12-02).  Exit, ^C, kill and SIGHUP
+   are done; a crash of sousctl itself: details tbd (today only the
+   cooker's own timer, set in a hold, ends the heating).
+2a The cooker in a cheese vat: "+-0.5C maximum" (2026-07-20).
+3  Never skip ahead on a ramp; a ramp that lags is not FAILED (2026-07).
+4  A debug harness good enough that a weak model can diagnose from it
+   (2026-07).
+5  "no compatibility shim ... sousctl ... a fully native user"; ported
+   by "minimal update", never rewritten; "make the C behavior match the
+   C++ behavior" (2026-07-24..27).  No commands the author did not ask
+   for.
+6  sousctl is a repository of its own, with a GitHub remote and full
+   documentation (2026-12-03: "isolate out sousctl into its own repo
+   with a gh remote and full documentation"); public (2026-12-03).
+7  A chain runs strictly in order: the whole chain is read and checked
+   before the cooker is touched, then each command runs in the order
+   written; a bad chain changes nothing (2026-12-03).
+
+For every project (the author's, kept in full in seatuya's POLICIES)
+
+8  An upgrade evolves what works; it does not break it (2026-12-03):
+   "don't break shit when upgrading; start from a known working state
+   and evolve it one step at a time toward the new design".  So sousctl
+   left seatuya as it was, with its history, and changes one tested
+   step at a time.
+9  GNU packaging and full documentation from the first commit: README,
+   a man page, INSTALL, NEWS, ChangeLog; ./configure && make && make
+   check && make install.
+10 C17; no #define except header guards (configure's feature-test
+   macros live in config.h); C or newLISP for first-party code.
+11 ISC licence, "Copyright (c) 2026 David Walther", no mail address.
+12 XDG placement: the configuration in $XDG_CONFIG_HOME, the lock in
+   $XDG_RUNTIME_DIR.  Every file a person writes is read by a parser
+   hbnf generated (sousctl reads seatuya.conf through seatuya's).
+13 Sanitizers and fuzzers on every parser of untrusted input; CI on
+   every push: glibc, musl static PIE and OpenBSD (details tbd: which
+   of them can build seatuya v1, which is C++ over tuyapp).
+14 Research is kept: research/ holds earlier versions as found.

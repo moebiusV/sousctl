@@ -60,23 +60,38 @@ fetch it once with a free developer account.
    Region:       us
    ```
 
-## 3. Build seatuya
+## 3. Build seatuya, then sousctl
+
+sousctl talks to the cooker through the seatuya library.  Build and
+install it first:
 
 ```
-git clone git@github.com:moebiusV/seatuya.git
+git clone https://github.com/moebiusV/seatuya.git
 cd seatuya
 ./fetch-deps.sh
 autoreconf -fi
 ./configure
 make -j4
+sudo make install
 ```
 
-Requirements: gcc, make, autoconf, automake, libtool, OpenSSL dev
-headers (`libssl-dev`).  The build produces `sousctl`, `seatuya-wizard`,
-`tuyaprobe`, and `tuyascan` in `examples/.libs/`.
+Requirements: gcc, g++, make, autoconf, automake, libtool, OpenSSL dev
+headers (`libssl-dev`).  The build also gives you `seatuya-wizard`,
+`tuyaprobe` and `tuyascan` in seatuya's `examples/.libs/`, used below.
 
-You can now run `sousctl` directly — an rpath is baked into the binary
-so `LD_LIBRARY_PATH` is not needed.
+Then sousctl:
+
+```
+git clone https://github.com/moebiusV/sousctl.git
+cd sousctl
+./configure
+make
+make check
+sudo make install
+```
+
+INSTALL says more, for instance how to use a seatuya installed
+somewhere else (`--with-seatuya=PREFIX`).
 
 ## 4. Get the local key and device IP
 
@@ -130,12 +145,12 @@ version   = "3.5"
 
 - `version` must be **3.5**.  The ISV-300W speaks protocol 3.5, not
   3.3.  Every other tool defaults to 3.3 and gets complete silence.
-- `mac` is optional but recommended — `resolve-mac.sh` uses it to
-  update the IP when DHCP changes it.
-- The `&` in the local key is a literal ampersand, not an HTML entity.
-  The wizard's JSON output may show it as the escape `\u0026`; in the
-  double-quoted TOML string that escape means `&` too, so either form
-  gives the same 16-byte key.  A backslash or a double quote in a key must
+- `mac` is optional but recommended: when it is given and `-i` is not,
+  `sousctl` looks the address up in the ARP table, so it still finds the
+  cooker when DHCP gives it a new one.
+- A local key may hold characters such as `&`.  The wizard's JSON output
+  may show `&` as the escape `\u0026`; in the double-quoted TOML string
+  that escape means `&` too, so either form gives the same 16-byte key.  A backslash or a double quote in a key must
   be written `\\` or `\"`, or put the key in single quotes, which take it
   as written.
 - Earlier versions read an INI file `config` in the same directory.  It is
@@ -179,7 +194,8 @@ is disabled in firmware.
 ## 7. Daily use
 
 `sousctl` commands chain SoX-style.  Power-off is implicit at the
-end of every chain and on crash/interrupt.
+end of a ramp, hold or pause, and on ^C, kill or a closed terminal.
+sousctl(1) says which commands run at once and which as a schedule.
 
 ```
 # Read current state (no modification)
@@ -218,7 +234,7 @@ sousctl -i 192.168.1.200 status
 | `sousctl status` says "connect failed" | Device is off, wrong IP, or not on WiFi |
 | Wizard says "token invalid" | Wrong region or API services not subscribed |
 | Wizard says "permission deny" | Device not linked to cloud project (step 2.4-2.5) |
-| Local key doesn't work | Key contains `&` instead of `&` — use the literal character |
+| Local key doesn't work | The key was copied with an HTML entity such as `&amp;` for `&`: use the character itself |
 | Device not in ARP table | Device hasn't communicated with Windows host — ping the broadcast address or check the router |
 | `tuyascan` finds nothing on Windows | Windows Firewall blocked the inbound UDP — allow it |
-| DHCP changed the IP | Run `./resolve-mac.sh` to update the config from the ARP table |
+| DHCP changed the IP | Put the cooker's `mac` in the config: `sousctl` then finds the address itself |

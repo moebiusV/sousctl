@@ -1,0 +1,64 @@
+sousctl ChangeLog.  One entry a commit, newest first; the entries before
+2026-12-03 are its commits in seatuya, kept when it left.
+
+2026-12-03  David Walther
+
+	* GNU packaging (configure --with-seatuya, make check, install, dist),
+	README, INSTALL, NEWS, AUTHORS, COPYING (ISC), POLICIES; sousctl(1)
+	and UNBOXING.md made true; tests/dryrun.sh
+	* research: the July snapshots of sousctl and the seatuya2 fork, kept as
+	found
+	* sousctl: windup guards: the target leads the water by at most 2.0 C;
+	in a hold, water 0.5 C over turns the heater off until it is back
+
+2026-12-02  David Walther
+
+	* sousctl peek: status without the lock
+	* sousctl: confirm every target, one sousctl per cooker, power off on
+	SIGHUP
+	* Config files read by hbnf-generated parsers in libseatuya
+
+2026-07-23  David Walther
+
+	* sousctl: clarify DP 107 bit semantics — bit 0 is always-on heartbeat
+	* sousctl: bit-by-bit fault decode, device safety timer, status labels
+	* Replace C-wrapper yaml.lsp with pure newLISP FFI direct libyaml call
+
+2026-07-19  David Walther
+
+	* sousctl: signal-safe interrupt, verified power-off, reentrancy fix
+	* sousctl: retry turn-off up to 3 times with DP 101 verification
+	* Revert "sousctl: cap ramp last step 1C below target to prevent PID
+	windup overshoot"
+	* sousctl: cap ramp last step 1C below target to prevent PID windup
+	overshoot
+	* sousctl: say unconfirmed not FAILED when device doesn't ack
+	* sousctl: silence spurious FAILED messages, they are not failures
+	* sousctl: retry set_temp and power_off once on failure
+	* sousctl: verify power state via DP 101 readback, not tuya_turn_on
+	return
+	* sousctl: consolidate print_fault_bits into single-tprintf
+	fault_bits_str
+	* sousctl: descriptive fault messages with likely reason and remedy
+	* sousctl: remove redundant pre-check before power-on
+	* sousctl: pre-check DP 107 before blind power-on
+	* sousctl: timestamp every line, elapsed time at exit, terse output
+	* sousctl: fault recovery state machine, pause command, bench-verified
+	DP 107 behavior
+	* sousctl: skip wait_for_temp when temp is the last command
+	* sousctl: temp blocks until reached, phase-boundary catch-up, hold
+	monitoring
+	* sousctl: success/failure indicators on all commands, raw JSON only on
+	-v
+
+2026-07-13  David Walther
+
+	* sousctl: MAC resolution in C, rpath fix, manpage, README
+	* unboxing: use placeholder device values
+	* sousctl: rpath fix, manpage, README
+	* sousctl: add -i flag to override device IP
+	* sousctl: SoX-style command chaining, implicit off, atexit safety
+
+2026-07-12  David Walther
+
+	* Rename sousvide-ramp to sousctl with multi-phase ramp, verbose mode

@@ -1,0 +1,6 @@
+sousctl -- run an Inkbird sous vide cooker from the command line, locally
+
+README.md is this package's README (Markdown, plain enough to read as
+text).  INSTALL says how to build and install it, NEWS what has changed,
+UNBOXING.md how to go from a new cooker to its first ramp, POLICIES the
+rules it is built by, COPYING its licence.

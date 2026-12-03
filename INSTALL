@@ -1,0 +1,35 @@
+Installing sousctl
+==================
+
+sousctl talks to the cooker through the seatuya library, which must be
+installed first (https://github.com/moebiusV/seatuya; its INSTALL).
+
+    ./configure && make && make check && make install
+
+builds sousctl and installs it, its man page and its documents under
+/usr/local.  configure is committed: autoconf is not needed.
+
+configure's options
+-------------------
+
+  --with-seatuya=PREFIX   where seatuya is installed: its header is
+                          PREFIX/include/seatuya/seatuya.h and its library
+                          PREFIX/lib.  By default this package's prefix,
+                          then /usr/local, then /usr.  Outside /usr the
+                          library's directory is built into sousctl
+                          (rpath), so it runs without LD_LIBRARY_PATH.
+  --prefix=DIR            where to install (default /usr/local), and the
+                          other GNU directory options
+
+make's targets
+--------------
+
+  all                     sousctl (the default)
+  check                   the tests; none needs a cooker or the network
+  install, uninstall      DESTDIR is honoured
+  clean, distclean        distclean also removes what configure made
+  dist                    sousctl-VERSION.tar.gz of what git holds at HEAD
+
+At run time sousctl reads its cooker's address and keys from
+$XDG_CONFIG_HOME/seatuya/seatuya.conf (seatuya.conf(5), in seatuya), and
+keeps its lock in $XDG_RUNTIME_DIR.

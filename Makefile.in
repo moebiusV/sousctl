@@ -1,0 +1,56 @@
+# Makefile.in -- sousctl.  Copyright (c) 2026 David Walther.  ISC licence: see COPYING.
+# ./configure makes Makefile from this.
+
+prefix      = @prefix@
+exec_prefix = @exec_prefix@
+bindir      = @bindir@
+datarootdir = @datarootdir@
+mandir      = @mandir@
+docdir      = @docdir@
+CC          = @CC@
+CPPFLAGS    = @CPPFLAGS@ -I. -DHAVE_CONFIG_H
+CFLAGS      = @CFLAGS@ -Wall -Wextra
+LDFLAGS     = @LDFLAGS@
+LIBS        = @LIBS@
+INSTALL     = install
+VERSION     = @PACKAGE_VERSION@
+PACKAGE_TARNAME = @PACKAGE_TARNAME@
+
+DOCS = README.md UNBOXING.md NEWS POLICIES COPYING
+
+all: sousctl
+
+sousctl: sousctl.c config.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ sousctl.c $(LDFLAGS) $(LIBS)
+
+# every test; none touches a cooker or the network
+check: sousctl
+	@failed=0; \
+	if sh tests/dryrun.sh ./sousctl > test_dryrun.log 2>&1; \
+	then echo "PASS: dry runs ($$(tail -n 1 test_dryrun.log))"; \
+	else echo "FAIL: dry runs (see test_dryrun.log)"; failed=1; fi; \
+	exit $$failed
+
+install: all
+	$(INSTALL) -d $(DESTDIR)$(bindir) $(DESTDIR)$(mandir)/man1 $(DESTDIR)$(docdir)
+	$(INSTALL) -m 755 sousctl $(DESTDIR)$(bindir)
+	$(INSTALL) -m 644 sousctl.1 $(DESTDIR)$(mandir)/man1
+	$(INSTALL) -m 644 $(DOCS) $(DESTDIR)$(docdir)
+
+uninstall:
+	rm -f $(DESTDIR)$(bindir)/sousctl $(DESTDIR)$(mandir)/man1/sousctl.1
+	for f in $(DOCS); do rm -f $(DESTDIR)$(docdir)/$$f; done
+
+clean:
+	rm -f sousctl *.o *.log
+
+distclean: clean
+	rm -f Makefile config.h config.status config.log
+
+# the tarball of what is committed (HEAD, not the working tree)
+dist:
+	@test -d .git || { echo "make dist: needs the git repository"; exit 1; }
+	git archive --format=tar --prefix=sousctl-$(VERSION)/ HEAD | gzip -9 > sousctl-$(VERSION).tar.gz
+	@echo sousctl-$(VERSION).tar.gz
+
+.PHONY: all check install uninstall clean distclean dist

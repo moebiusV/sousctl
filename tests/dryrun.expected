@@ -1,0 +1,112 @@
+== ramp 25C 50C 30:00 hold 50C 30:00
+[dry run]
+  ramp  25.0 C -> 50.0 C  30:00
+  hold  50.0 C  30:00
+  off (implicit)
+exit 0
+== temp 55C hold 55C 1:00:00
+[dry run] temp 55.0 C
+[dry run]
+  hold  55.0 C  60:00
+  off (implicit)
+exit 0
+== ramp 20C 85C 60:00
+[dry run]
+  ramp  20.0 C -> 85.0 C  60:00
+  off (implicit)
+exit 0
+== ramp 68F 122F 45 hold 122F 1:30:00 pause 5:00 temp 37.5 off
+[dry run] off
+[dry run]
+  ramp  20.0 C -> 50.0 C  45:00
+  hold  50.0 C  90:00
+  pause 5:00
+  temp  37.5 C
+  off (implicit)
+exit 0
+== hold 99C 10
+[dry run]
+  hold  99.0 C  10:00
+  off (implicit)
+exit 0
+== status
+[dry run] status
+elapsed 0:00:00
+exit 0
+== peek
+[dry run] peek
+elapsed 0:00:00
+exit 0
+== read
+[dry run] read
+elapsed 0:00:00
+exit 0
+== off
+[dry run] off
+elapsed 0:00:00
+exit 0
+== read ramp 40C 40C 10
+[dry run] read
+[dry run]
+  hold  40.0 C  10:00
+  off (implicit)
+exit 0
+== ramp 30C 40C xx
+error: bad duration 'xx'
+exit 1
+== ramp 30C 40C
+error: ramp needs 3 arg(s)
+exit 1
+== hold 50C 0
+error: bad duration '0'
+exit 1
+== pause 0:30
+[dry run]
+  pause 0:30
+  off (implicit)
+exit 0
+== temp 50Q
+error: bad temp '50Q'
+exit 1
+== bogus
+error: unknown command 'bogus'
+Usage: sousctl [-v] [-n] [-c FILE] COMMAND [ARGS] [COMMAND [ARGS]] ...
+
+Local Tuya controller for Inkbird sous vide cookers.
+Reads credentials from [sousvide] in $XDG_CONFIG_HOME/seatuya/seatuya.conf.
+
+Commands (chain SoX-style):
+  status                display all data points
+  peek                  status without the lock: works while another
+                        sousctl runs, which may miss a command meanwhile
+  read                  read current temperature
+  temp TEMP             set target temperature
+  ramp START END TIME   linear temperature ramp
+  hold TEMP TIME        hold at temperature
+  pause TIME            pause (device keeps running)
+  off                   power off
+
+Temperature: NUMBER with optional C or F suffix (default: Celsius).
+  Examples:  50C   122F   37.5
+
+Time: M:SS, HH:MM:SS, or bare minutes.
+  Examples:  5:00   1:30:00   45
+
+Examples:
+  sousctl -v ramp 25C 50C 30:00 hold 50C 30:00
+  sousctl temp 55C hold 55C 1:00:00
+  sousctl -n ramp 20C 85C 60:00
+
+Power-off is implicit at end of every chain and on crash/kill.
+
+Ramp durations are minimums: if the water hasn't reached the target
+by the end of a phase, sousctl waits until it catches up before
+starting the next phase.  During holds, large temperature drops
+(e.g., from adding cold water) are detected and reported.
+
+Global options:
+  -c FILE    config file path
+  -i IP      override device IP address
+  -n         dry run (print schedule, no device connection)
+  -v         verbose (timestamped log to stderr)
+exit 1
