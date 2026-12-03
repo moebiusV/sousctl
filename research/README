@@ -1,0 +1,26 @@
+research/ -- earlier versions of sousctl, kept as they were found
+=================================================================
+
+They are not built.  They are kept because each holds work the current
+sousctl.c does not (POLICIES: research is kept).  Real-looking network
+addresses in their comments were masked to 192.168.1.50 and
+00:11:22:33:44:55 on 2026-12-03; nothing else was changed.
+
+2026-07-snapshots/   copies the author kept beside the repositories, July 2026
+  sousctl-tuyapp.c     sousctl on seatuya v1 (over tuyapp) as of 2026-07-23
+                       (the same as seatuya's commit 48e73d96b)
+  sousctl-seatuya.c    the port to seatuya2's pure-C library and its class
+                       layer, 2026-07-25
+  sousctl-deepseek.c   a later rewrite of that port, 2026-07-26: commands run
+                       at once, -o log file, on/enter/clear, --debug
+  2026-07-26-changes.md  what the 2026-07-26 rewrite changed, and why
+
+seatuya2-fork/       the copies in the seatuya2 development tree, 2026-12-03
+  sousctl.c            sousctl-seatuya.c with an ISC header and config.h
+  examples-sousctl.c   sousctl-deepseek.c, likewise, plus three settling waits
+  sousctl-diag.c       a diagnostic harness for the ISV-300W on seatuya2:
+                       an offline self-test of the catalogue entry, and a
+                       read-only live session with a wire trace
+
+None of them has the December work of sousctl.c: the lock, peek, every
+target read back, SIGHUP, the windup guards, seatuya.conf.
