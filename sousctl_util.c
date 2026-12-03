@@ -207,6 +207,9 @@ parse_dp102(const char *json, char *buf, size_t bufsz)
         if (!p) return NULL;
         p = strchr(p, ':');
         if (!p) return NULL;
+        p++;                                    /* past the colon */
+        while (*p == ' ')
+                p++;
         if (*p != '"') return NULL;
         p++;
         const char *end = strchr(p, '"');

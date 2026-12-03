@@ -173,7 +173,11 @@ main(void)
 	ck("dp 104 absent: -1", parse_dp104("{\"dps\":{}}") == -1);
 	ck("dp 107", parse_dp107(j) == 3);
 	ck("dp 107 absent: 0", parse_dp107("{\"dps\":{}}") == 0);
-	xf("dp 102, the status", parse_dp102(j, buf, sizeof buf) && strcmp(buf, "working") == 0);
+	ck("dp 102, the status", parse_dp102(j, buf, sizeof buf) && strcmp(buf, "working") == 0);
+	ck("dp 102 after a space", parse_dp102("{\"102\": \"stop\"}", buf, sizeof buf) && strcmp(buf, "stop") == 0);
+	ck("dp 102 cut to the buffer", parse_dp102(j, buf, 4) && strcmp(buf, "wor") == 0);
+	ck("dp 102 absent: NULL", parse_dp102("{\"dps\":{}}", buf, sizeof buf) == NULL);
+	ck("dp 102 null: NULL", parse_dp102("{\"102\":null}", buf, sizeof buf) == NULL);
 
 	printf("the windup lead\n");
 	ck("far below: water + 2.0", lead_limited(500, 400) == 420);
