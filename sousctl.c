@@ -49,13 +49,15 @@
 #include <time.h>
 #include <signal.h>
 #include <unistd.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/file.h>
 
 /* ------------------------------------------------------------------ */
 /*  Globals                                                            */
 /* ------------------------------------------------------------------ */
 
 static bool verbose = false;
-static tuya_device_t *atexit_dev = NULL;
 static char override_ip[256] = {0};
 static time_t start_time;
 static volatile sig_atomic_t g_interrupted = 0;
@@ -469,20 +471,82 @@ print_response(char *resp)
         if (resp) { tprintf("  %s\n", resp); tuya_free_string(resp); }
 }
 
+/* The integer value of DP in a status JSON string: 0, or -1 when absent. */
+static int
+parse_dp_int(const char *json, const char *dp, int *out)
+{
+        char key[16];
+        const char *p;
+
+        snprintf(key, sizeof(key), "\"%s\"", dp);
+        if (!json || !(p = strstr(json, key)) || !(p = strchr(p, ':')))
+                return -1;
+        p++;
+        while (*p == ' ')
+                p++;
+        if (*p != '-' && (*p < '0' || *p > '9'))
+                return -1;
+        *out = (int)strtol(p, NULL, 10);
+        return 0;
+}
+
+/*
+ * Set the target (DP 103) and read it back.  A device that is busy, or that
+ * serves another connection, may drop the command without a word; then it
+ * keeps heating to its OLD target.  So the target is re-sent (reconnecting,
+ * with backoff) until the device reports it.  If it never does, the cooker
+ * is powered off and sousctl exits: heating to an unknown target is the
+ * one thing it must not leave behind.
+ */
+static const int SET_TEMP_ATTEMPTS = 5;
+
 static void
 set_temp(tuya_device_t *d, int target_c_x10)
 {
         double c = target_c_x10 / 10.0;
+        int got = -1;
+
         vlog("target %.1f C / %.1f F\n", c, c_to_f(c));
-        char *resp = tuya_set_value_int(d, DPS_TARGET_TEMP, target_c_x10);
-        if (resp) {
-                vlog("target %.1f C / %.1f F — success.\n", c, c_to_f(c));
-                if (verbose) tprintf("  %s\n", resp);
-                tuya_free_string(resp);
-        } else {
-                tprintf("  target: %.1f C / %.1f F — unconfirmed\n",
-                    c, c_to_f(c));
+        for (int attempt = 0; attempt < SET_TEMP_ATTEMPTS; attempt++) {
+                if (attempt > 0) {
+                        vlog("  target not taken (device has %.1f C),"
+                            " retry %d\n", got / 10.0, attempt);
+                        sleep(1u << (attempt - 1));
+                        tuya_reconnect(d);
+                }
+                char *resp = tuya_set_value_int(d, DPS_TARGET_TEMP,
+                    target_c_x10);
+                if (resp) {
+                        if (verbose) tprintf("  %s\n", resp);
+                        tuya_free_string(resp);
+                }
+                /* read back; the device may report a moment late */
+                for (int look = 0; look < 2; look++) {
+                        if (look > 0)
+                                sleep(1);
+                        char *s = tuya_status(d);
+                        int v;
+                        if (s && parse_dp_int(s, "103", &v) == 0)
+                                got = v;
+                        if (s)
+                                tuya_free_string(s);
+                        if (got == target_c_x10) {
+                                vlog("target %.1f C / %.1f F — confirmed\n",
+                                    c, c_to_f(c));
+                                return;
+                        }
+                }
         }
+        if (got >= 0)
+                tprintf("ALARM: the cooker did not take target %.1f C"
+                    " (it still has %.1f C) — powering off\n",
+                    c, got / 10.0);
+        else
+                tprintf("ALARM: could not confirm target %.1f C"
+                    " (no status from the cooker) — powering off\n", c);
+        verified_off(d);
+        print_elapsed();
+        exit(1);
 }
 
 static void
@@ -688,8 +752,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                         tprintf("  probe successful — resuming\n");
                         /* Re-assert target setpoint in case firmware
                            cleared it across the fault */
-                        tuya_set_value_int(d, DPS_TARGET_TEMP,
-                            target_c_x10);
+                        set_temp(d, target_c_x10);
                         return;
                 }
 
@@ -1060,6 +1123,75 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
 }
 
 /* ------------------------------------------------------------------ */
+/*  One sousctl per cooker                                             */
+/* ------------------------------------------------------------------ */
+
+/*
+ * The cooker serves one connection well; a second sousctl (or one left
+ * running from an earlier session) makes the device ignore commands
+ * without a word.  A lock file per device, held until exit, keeps a second
+ * one out: $XDG_RUNTIME_DIR/sousctl-DEVICE.lock, or /tmp/sousctl-UID-DEVICE.lock
+ * when XDG_RUNTIME_DIR is unset or relative.
+ *
+ * Returns 0 when this process holds the lock; otherwise prints why and
+ * returns -1 (or, when QUIET_IF_BUSY, only a warning, and returns 1).
+ */
+static int lock_fd = -1;
+
+static int
+take_lock(const char *device_id, bool quiet_if_busy)
+{
+        char path[600], safe[129], buf[32];
+        const char *rt = getenv("XDG_RUNTIME_DIR");
+        size_t k;
+        ssize_t n;
+
+        if (lock_fd >= 0)
+                return 0;
+        for (k = 0; device_id[k] && k < sizeof(safe) - 1; k++)
+                safe[k] = isalnum((unsigned char)device_id[k])
+                    ? device_id[k] : '_';
+        safe[k] = '\0';
+        if (rt && rt[0] == '/')
+                snprintf(path, sizeof(path), "%s/sousctl-%s.lock", rt, safe);
+        else
+                snprintf(path, sizeof(path), "/tmp/sousctl-%lu-%s.lock",
+                    (unsigned long)getuid(), safe);
+
+        int fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0600);
+        if (fd < 0) {
+                fprintf(stderr, "error: cannot open lock %s: %s\n", path,
+                    strerror(errno));
+                return -1;
+        }
+        if (flock(fd, LOCK_EX | LOCK_NB) != 0) {
+                n = pread(fd, buf, sizeof(buf) - 1, 0);
+                buf[n > 0 ? n : 0] = '\0';
+                buf[strcspn(buf, "\n")] = '\0';
+                close(fd);
+                if (quiet_if_busy) {
+                        fprintf(stderr, "warning: another sousctl (pid %s)"
+                            " is controlling this cooker; it may ignore this"
+                            " command — stop that one with kill -INT %s,"
+                            " which powers off\n", buf, buf);
+                        return 1;
+                }
+                fprintf(stderr, "error: another sousctl (pid %s) is"
+                    " controlling this cooker.  Two at once make it ignore"
+                    " commands; stop that one first (kill -INT %s powers"
+                    " off) or use it.\n", buf, buf);
+                return -1;
+        }
+        if (ftruncate(fd, 0) == 0) {
+                n = snprintf(buf, sizeof(buf), "%ld\n", (long)getpid());
+                if (pwrite(fd, buf, (size_t)n, 0) != n)
+                        vlog("could not write pid to %s\n", path);
+        }
+        lock_fd = fd;   /* held until exit */
+        return 0;
+}
+
+/* ------------------------------------------------------------------ */
 /*  Usage                                                              */
 /* ------------------------------------------------------------------ */
 
@@ -1161,6 +1293,14 @@ main(int argc, char **argv)
 
         struct config cfg;
         if (read_config(config_path, &cfg) != 0) return 1;
+
+        /* ^C, kill, and a closed terminal or ssh session (SIGHUP) all end
+           the chain the same way: the loops stop and the cooker is powered
+           off.  A closed pipe on stdout must not kill us before that. */
+        signal(SIGINT, signal_handler);
+        signal(SIGTERM, signal_handler);
+        signal(SIGHUP, signal_handler);
+        signal(SIGPIPE, SIG_IGN);
         if (override_ip[0]) {
                 strncpy(cfg.ip, override_ip, sizeof(cfg.ip) - 1);
         } else if (cfg.mac[0]) {
@@ -1179,6 +1319,9 @@ main(int argc, char **argv)
                         if (dry_run) {
                                 tprintf("[dry run] status\n"); continue;
                         }
+                        if (take_lock(cfg.device_id, false) < 0) {
+                                free(phases); return 1;
+                        }
                         tuya_device_t *d = tuya_create(cfg.device_id,
                             cfg.ip, cfg.local_key, cfg.version);
                         if (!d) {
@@ -1194,6 +1337,9 @@ main(int argc, char **argv)
                         if (dry_run) {
                                 tprintf("[dry run] read\n"); continue;
                         }
+                        if (take_lock(cfg.device_id, false) < 0) {
+                                free(phases); return 1;
+                        }
                         tuya_device_t *d = tuya_create(cfg.device_id,
                             cfg.ip, cfg.local_key, cfg.version);
                         if (!d) {
@@ -1208,6 +1354,9 @@ main(int argc, char **argv)
                 if (strcmp(cmd, "off") == 0) {
                         if (dry_run) {
                                 tprintf("[dry run] off\n"); continue;
+                        }
+                        if (take_lock(cfg.device_id, true) < 0) {
+                                free(phases); return 1;
                         }
                         tuya_device_t *d = tuya_create(cfg.device_id,
                             cfg.ip, cfg.local_key, cfg.version);
@@ -1256,6 +1405,9 @@ main(int argc, char **argv)
                         if (dry_run) {
                                 tprintf("[dry run] temp %.1f C\n", t / 10.0);
                                 continue;
+                        }
+                        if (take_lock(cfg.device_id, false) < 0) {
+                                free(phases); return 1;
                         }
                         tuya_device_t *d = tuya_create(cfg.device_id,
                             cfg.ip, cfg.local_key, cfg.version);
@@ -1399,6 +1551,9 @@ main(int argc, char **argv)
                         return 0;
                 }
 
+                if (take_lock(cfg.device_id, false) < 0) {
+                        free(phases); return 1;
+                }
                 tuya_device_t *d = tuya_create(cfg.device_id,
                     cfg.ip, cfg.local_key, cfg.version);
                 if (!d) {
@@ -1408,9 +1563,6 @@ main(int argc, char **argv)
                 }
 
                 vlog("connected to %s (v%s)\n", cfg.ip, cfg.version);
-                atexit_dev = d;
-                signal(SIGINT, signal_handler);
-                signal(SIGTERM, signal_handler);
                 tuya_turn_on(d, DPS_POWER);
                 sleep(2);
                 {

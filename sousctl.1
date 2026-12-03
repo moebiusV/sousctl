@@ -119,6 +119,14 @@ Duration arguments accept several forms.
 .fi
 .SH FILES
 .TP
+.I $XDG_RUNTIME_DIR/sousctl-DEVICE.lock
+The lock that keeps a second
+.B sousctl
+off the same device, holding the process id of its owner.  When
+.B XDG_RUNTIME_DIR
+is unset or not an absolute path,
+.IR /tmp/sousctl-UID-DEVICE.lock .
+.TP
 .I $XDG_CONFIG_HOME/seatuya/seatuya.conf
 Device credentials, see
 .BR seatuya.conf (5).
@@ -127,15 +135,39 @@ When
 is unset, empty or not an absolute path,
 .I ~/.config/seatuya/seatuya.conf
 is read.
-.SH SIGNALS
+.SH SAFETY
+Every new target is read back from the device (DP 103).  A device that is
+busy, or that is serving another connection, can drop a command without a
+word and keep heating to its old target; so
 .B sousctl
-installs handlers for
-.B SIGINT
-and
+re-sends the target, reconnecting, until the device reports it, up to five
+times over about 15 seconds.  If it never does,
+.B sousctl
+prints an ALARM, powers the cooker off and exits with status 1.
+.PP
+Only one
+.B sousctl
+may talk to a cooker at a time: the device serves one connection well and
+silently ignores commands from a second.  A lock file per device is held
+until
+.B sousctl
+exits; a second
+.B sousctl
+for the same device refuses to start and names the process holding it,
+except
+.BR off ,
+which warns and is sent anyway.
+.SH SIGNALS
+.BR SIGINT ,
 .B SIGTERM
-that power off the device before exiting.  An
-.B atexit(3)
-handler provides a second layer of protection for normal exit paths.
+and
+.B SIGHUP
+(the terminal or ssh session closed) stop the chain, and the cooker is
+powered off, confirmed by reading DP 101 back.  A second
+.B SIGINT
+exits at once.
+.B SIGPIPE
+is ignored, so a closed output pipe does not stop the power-off.
 .SH SEE ALSO
 .BR seatuya (3),
 .BR seatuya.conf (5),
