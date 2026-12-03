@@ -489,7 +489,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
         max_probes = is_e2 ? 9999 : MAX_NON_E2_PROBES;
 
         {
-                char fb[64];
+                char fb[256];
                 tprintf("  ! device faulted: %s — %s\n",
                     fault_bits_str(fault_code, fb, sizeof(fb)),
                     is_e2 ? "refill water and device will recover"
@@ -575,7 +575,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
 
         /* ALARM: max probes exhausted (non-E2 path only) */
         {
-                char fb[64];
+                char fb[256];
                 tprintf("ALARM: %s — max %d probes failed,"
                     " device left off."
                     "  Check device and restart manually.\n",

@@ -141,8 +141,10 @@ main(void)
 	ck("0: no response", fault_fits(0, buf) && strcmp(buf, "no response (raw 0x00)") == 0);
 	ck("1: powered on", fault_fits(1, buf) && strcmp(buf, "raw 0x01 = [bit 0: powered-on]") == 0);
 	ck("3: E2", fault_fits(3, buf) && strstr(buf, "[bit 1: E2 dry-run/low-water]") != NULL);
-	xf("0x0f stays inside a 64-byte buffer", fault_fits(0x0f, NULL));
-	xf("0xff stays inside a 64-byte buffer", fault_fits(0xff, NULL));
+	ck("0x0f stays inside a 64-byte buffer", fault_fits(0x0f, buf));
+	ck("  and begins as it would", strncmp(buf, "raw 0x0f = [bit 0: powered-on] [bit 1: E2", 41) == 0);
+	ck("0xff stays inside a 64-byte buffer", fault_fits(0xff, NULL));
+	ck("0xff whole in 256 bytes", fault_bits_str(0xff, path, sizeof path) && strstr(path, "[bit 7: E8]") != NULL);
 
 	printf("MAC addresses and ARP tables\n");
 	memset(buf, 0, sizeof buf);

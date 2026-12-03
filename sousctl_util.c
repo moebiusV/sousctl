@@ -23,16 +23,22 @@ fault_bits_str(int code, char *buf, size_t bufsz)
                 "E3 overheat",
                 "E4", "E5", "E6", "E7", "E8",
         };
-        int len = 0;
+        size_t len;
+        int w;
         if (code == 0) {
                 snprintf(buf, bufsz, "no response (raw 0x00)");
                 return buf;
         }
-        len += snprintf(buf, bufsz, "raw 0x%02x =", code);
-        for (int b = 0; b < 8; b++) {
-                if (code & (1 << b))
-                        len += snprintf(buf + len, bufsz - (size_t)len,
+        w = snprintf(buf, bufsz, "raw 0x%02x =", code);
+        len = w < 0 ? bufsz : (size_t)w;
+        /* each label while it fits; snprintf says how much it WOULD have
+           written, so the length is never let past the buffer */
+        for (int b = 0; b < 8 && len < bufsz; b++) {
+                if (code & (1 << b)) {
+                        w = snprintf(buf + len, bufsz - len,
                             " [bit %d: %s]", b, labels[b]);
+                        len += w < 0 ? bufsz : (size_t)w;
+                }
         }
         return buf;
 }
