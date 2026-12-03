@@ -20,12 +20,18 @@ DOCS = README.md UNBOXING.md NEWS POLICIES COPYING
 
 all: sousctl
 
-sousctl: sousctl.c config.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ sousctl.c $(LDFLAGS) $(LIBS)
+sousctl: sousctl.c sousctl_util.c sousctl_util.h config.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ sousctl.c sousctl_util.c $(LDFLAGS) $(LIBS)
+
+test_util: tests/test_util.c sousctl_util.c sousctl_util.h config.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_util.c sousctl_util.c -lm
 
 # every test; none touches a cooker or the network
-check: sousctl
+check: sousctl test_util
 	@failed=0; \
+	if ./test_util > test_util.log 2>&1; \
+	then echo "PASS: test_util ($$(tail -n 1 test_util.log))"; \
+	else echo "FAIL: test_util (see test_util.log)"; failed=1; fi; \
 	if sh tests/dryrun.sh ./sousctl > test_dryrun.log 2>&1; \
 	then echo "PASS: dry runs ($$(tail -n 1 test_dryrun.log))"; \
 	else echo "FAIL: dry runs (see test_dryrun.log)"; failed=1; fi; \
@@ -42,7 +48,7 @@ uninstall:
 	for f in $(DOCS); do rm -f $(DESTDIR)$(docdir)/$$f; done
 
 clean:
-	rm -f sousctl *.o *.log
+	rm -f sousctl test_util *.o *.log
 
 distclean: clean
 	rm -f Makefile config.h config.status config.log

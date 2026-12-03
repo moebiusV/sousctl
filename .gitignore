@@ -7,3 +7,4 @@
 *.log
 *.o
 /sousctl-*.tar.gz
+/test_util

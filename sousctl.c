@@ -38,6 +38,7 @@
 
 #include "config.h"   /* first: the feature-test macros configure chose */
 #include <seatuya.h>
+#include "sousctl_util.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -121,7 +122,7 @@ static const int POLL_INTERVAL_SEC = 60;
      OVERSHOOT_GUARD  in a hold, water this far over the target turns the
                 heater off until it is back at the target (which very
                 likely also clears the cooker's accumulated integral). */
-static const int LEAD_MAX          = 20;
+/* LEAD_MAX (2.0 C) is in sousctl_util.h, with lead_limited */
 static const int OVERSHOOT_GUARD   = 5;
 
 /* Fault recovery: probe backoff schedule in seconds, capped at last value.
@@ -143,28 +144,6 @@ static const int MAX_NON_E2_PROBES = 2;
    Transitions seen: 1->3 (fault triggered), 3->1 (fault cleared). */
 static const int FAULT_E2_MASK     = 2;
 
-static const char *
-fault_bits_str(int code, char *buf, size_t bufsz)
-{
-        static const char *labels[8] = {
-                "powered-on",
-                "E2 dry-run/low-water",
-                "E3 overheat",
-                "E4", "E5", "E6", "E7", "E8",
-        };
-        int len = 0;
-        if (code == 0) {
-                snprintf(buf, bufsz, "no response (raw 0x00)");
-                return buf;
-        }
-        len += snprintf(buf, bufsz, "raw 0x%02x =", code);
-        for (int b = 0; b < 8; b++) {
-                if (code & (1 << b))
-                        len += snprintf(buf + len, bufsz - (size_t)len,
-                            " [bit %d: %s]", b, labels[b]);
-        }
-        return buf;
-}
 
 /* Temperature heuristic: if bath temp rises within this many decicelsius
    of the pre-fault temperature while faulted, the stick is probably
@@ -282,86 +261,8 @@ progname(const char *argv0)
         return p ? p + 1 : argv0;
 }
 
-static double c_to_f(double c) { return c * 9.0 / 5.0 + 32.0; }
-static double f_to_c(double f) { return (f - 32.0) * 5.0 / 9.0; }
 
-/*
- * Normalise a MAC address string to a compact hex form for comparison.
- * "00:11:22:33:44:55" and "00-33-7A-78-47-28" both become
- * "001122334455".
- */
-static void
-mac_normalise(const char *raw, char *out, size_t outsz)
-{
-        out[0] = '\0';
-        for (const char *p = raw; *p && (size_t)(out - out + strlen(out)) < outsz - 1; p++)
-                if (*p != ':' && *p != '-' && *p != ' ' && *p != '\t')
-                        out[strlen(out)] = (char)tolower((unsigned char)*p);
-}
 
-/*
- * Match a line of `arp -a` output against a normalised MAC.
- * Format varies by OS:
- *   macOS/BSDs: ? (192.168.1.50) at 00:11:22:33:44:55 on en0 ...
- *   Windows:    192.168.1.50        00-11-22-33-44-55     dynamic
- * Also handles the /proc/net/arp format for Linux native.
- */
-static bool
-arp_line_match(const char *line, const char *mac_norm, char *ip_out, size_t ipsz)
-{
-        char ip[64] = {0}, hw[64] = {0}, hw_norm[48] = {0};
-        int n;
-
-        /* /proc/net/arp format: IP hw_type flags HW_addr mask device */
-        n = sscanf(line, "%63s %*s %*s %63s", ip, hw);
-        if (n == 2 && ip[0] && hw[0]) {
-                mac_normalise(hw, hw_norm, sizeof(hw_norm));
-                if (strcmp(mac_norm, hw_norm) == 0) {
-                        strncpy(ip_out, ip, ipsz - 1);
-                        return true;
-                }
-        }
-
-        /* Windows `arp -a` format: IP  HW-addr  type */
-        n = sscanf(line, "%63s %63s %*s", ip, hw);
-        if (n == 2 && strchr(hw, '-') && ip[0]) {
-                mac_normalise(hw, hw_norm, sizeof(hw_norm));
-                if (strcmp(mac_norm, hw_norm) == 0) {
-                        strncpy(ip_out, ip, ipsz - 1);
-                        return true;
-                }
-        }
-
-        /* macOS/BSD `arp -a` format: ? (ip) at hw on if */
-        {
-                const char *lp = strchr(line, '(');
-                if (lp) {
-                        lp++;
-                        const char *rp = strchr(lp, ')');
-                        if (rp && rp > lp) {
-                                size_t len = (size_t)(rp - lp);
-                                if (len < sizeof(ip)) {
-                                        memcpy(ip, lp, len);
-                                        ip[len] = '\0';
-                                }
-                        }
-                }
-                if (ip[0]) {
-                        const char *at = strstr(line, " at ");
-                        if (at) {
-                                at += 4;
-                                sscanf(at, "%63s", hw);
-                                mac_normalise(hw, hw_norm, sizeof(hw_norm));
-                                if (strcmp(mac_norm, hw_norm) == 0) {
-                                        strncpy(ip_out, ip, ipsz - 1);
-                                        return true;
-                                }
-                        }
-                }
-        }
-
-        return false;
-}
 
 /*
  * Resolve a MAC address to an IP using the system ARP table.
@@ -440,43 +341,7 @@ resolve_mac(struct config *cfg)
         return false;
 }
 
-static int
-parse_temp(const char *s, bool *ok)
-{
-        char unit = 0;
-        double val;
-        *ok = false;
-        if (!s || !*s) return 0;
-        char tail[8] = {0};
-        if (sscanf(s, "%lf%7s", &val, tail) < 1) return 0;
-        if (tail[0]) {
-                unit = (char)toupper((unsigned char)tail[0]);
-                if (tail[1]) return 0;
-        }
-        if (unit == 0 || unit == 'C') { *ok = true; }
-        else if (unit == 'F') { val = f_to_c(val); *ok = true; }
-        else return 0;
-        return (int)round(val * 10.0);
-}
 
-static int
-parse_duration(const char *s, bool *ok)
-{
-        int h = 0, m = 0, sec = 0, n;
-        *ok = false;
-        if (!s || !*s) return 0;
-        n = sscanf(s, "%d:%d:%d", &h, &m, &sec);
-        if (n == 3)
-                *ok = (m >= 0 && m < 60 && sec >= 0 && sec < 60 && h >= 0);
-        else if (n == 2) {
-                sec = m; m = h; h = 0;
-                *ok = (m >= 0 && sec >= 0 && sec < 60);
-        } else if (n == 1 && strchr(s, ':') == NULL) {
-                m = h; h = 0;
-                *ok = (m >= 0);
-        }
-        return h * 3600 + m * 60 + sec;
-}
 
 static void
 print_response(char *resp)
@@ -484,24 +349,6 @@ print_response(char *resp)
         if (resp) { tprintf("  %s\n", resp); tuya_free_string(resp); }
 }
 
-/* The integer value of DP in a status JSON string: 0, or -1 when absent. */
-static int
-parse_dp_int(const char *json, const char *dp, int *out)
-{
-        char key[16];
-        const char *p;
-
-        snprintf(key, sizeof(key), "\"%s\"", dp);
-        if (!json || !(p = strstr(json, key)) || !(p = strchr(p, ':')))
-                return -1;
-        p++;
-        while (*p == ' ')
-                p++;
-        if (*p != '-' && (*p < '0' || *p > '9'))
-                return -1;
-        *out = (int)strtol(p, NULL, 10);
-        return 0;
-}
 
 /*
  * Set the target (DP 103) and read it back.  A device that is busy, or that
@@ -579,55 +426,8 @@ power_off(tuya_device_t *d)
 /*  Temperature helpers                                                 */
 /* ------------------------------------------------------------------ */
 
-/*
- * Extract DP 104 (current water temperature) from a status JSON string.
- * Returns Celsius * 10 on success, or -1 if the value is not found.
- */
-static int
-parse_dp104(const char *json)
-{
-        const char *p = strstr(json, "\"104\"");
-        if (!p) return -1;
-        p = strchr(p, ':');
-        if (!p) return -1;
-        return (int)strtol(p + 1, NULL, 10);
-}
 
-/*
- * Extract DP 102 (status string) from a status JSON string.
- * Writes up to bufsz-1 chars into buf, returns buf on success or NULL.
- */
-static const char *
-parse_dp102(const char *json, char *buf, size_t bufsz)
-{
-        const char *p = strstr(json, "\"102\"");
-        if (!p) return NULL;
-        p = strchr(p, ':');
-        if (!p) return NULL;
-        if (*p != '"') return NULL;
-        p++;
-        const char *end = strchr(p, '"');
-        if (!end) return NULL;
-        size_t len = (size_t)(end - p);
-        if (len >= bufsz) len = bufsz - 1;
-        memcpy(buf, p, len);
-        buf[len] = '\0';
-        return buf;
-}
 
-/*
- * Extract DP 107 (fault bitfield) from a status JSON string.
- * Returns the raw fault code, or 0 if not found.
- */
-static int
-parse_dp107(const char *json)
-{
-        const char *p = strstr(json, "\"107\"");
-        if (!p) return 0;
-        p = strchr(p, ':');
-        if (!p) return 0;
-        return (int)strtol(p + 1, NULL, 10);
-}
 
 /*
  * Read current water temperature (DP 104) from the device.
@@ -795,15 +595,6 @@ shutdown:
  * Monitors for device faults (low water, etc.) and auto-recovers.
  * No timeout -- if the heater is slow, we wait.  SIGINT to abort.
  */
-/* WANT, or no more than LEAD_MAX above the water when it is below that
-   (ACTUAL < 0: not known, so WANT) */
-static int
-lead_limited(int want, int actual)
-{
-        if (actual >= 0 && want > actual + LEAD_MAX)
-                return actual + LEAD_MAX;
-        return want;
-}
 
 static void
 wait_for_temp(tuya_device_t *d, int target_c_x10)
@@ -1218,23 +1009,6 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
  */
 static int lock_fd = -1;
 
-static void
-lock_path(const char *device_id, char *path, size_t size)
-{
-        char safe[129];
-        const char *rt = getenv("XDG_RUNTIME_DIR");
-        size_t k;
-
-        for (k = 0; device_id[k] && k < sizeof(safe) - 1; k++)
-                safe[k] = isalnum((unsigned char)device_id[k])
-                    ? device_id[k] : '_';
-        safe[k] = '\0';
-        if (rt && rt[0] == '/')
-                snprintf(path, size, "%s/sousctl-%s.lock", rt, safe);
-        else
-                snprintf(path, size, "/tmp/sousctl-%lu-%s.lock",
-                    (unsigned long)getuid(), safe);
-}
 
 /*
  * For peek: is another sousctl holding this device's lock?  Its pid goes in
