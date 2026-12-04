@@ -5,8 +5,8 @@
   off (implicit)
 exit 0
 == temp 55C hold 55C 1:00:00
-[dry run] temp 55.0 C
 [dry run]
+  temp  55.0 C
   hold  55.0 C  60:00
   off (implicit)
 exit 0
@@ -16,13 +16,12 @@ exit 0
   off (implicit)
 exit 0
 == ramp 68F 122F 45 hold 122F 1:30:00 pause 5:00 temp 37.5 off
-[dry run] off
 [dry run]
   ramp  20.0 C -> 50.0 C  45:00
   hold  50.0 C  90:00
   pause 5:00
   temp  37.5 C
-  off (implicit)
+  off
 exit 0
 == hold 99C 10
 error: bad temp '99C' (0 to 96.0 C, 32 to 204.8 F)
@@ -44,8 +43,8 @@ exit 0
 elapsed 0:00:00
 exit 0
 == read ramp 40C 40C 10
-[dry run] read
 [dry run]
+  read
   hold  40.0 C  10:00
   off (implicit)
 exit 0
@@ -96,7 +95,9 @@ Examples:
   sousctl temp 55C hold 55C 1:00:00
   sousctl -n ramp 20C 85C 60:00
 
-Power-off is implicit at end of every chain and on crash/kill.
+The chain is checked whole, then runs in the order written.  A chain
+with ramp, hold, pause or circulate ends with the cooker off; so does
+^C or kill.
 
 Ramp durations are minimums: if the water hasn't reached the target
 by the end of a phase, sousctl waits until it catches up before

@@ -150,7 +150,15 @@ echo "the order of a chain"
 fake
 sc hold 50C 0:02 off
 ck "hold 50C 0:02 off: exit 0" exits 0
-xf "  runs in the order written: the cooker on before it is turned off" sh -c "sed -n 's/^CONTROL //p' '$log' | head -n 1 | grep -q '101=true'"
+ck "  runs in the order written: the cooker on before it is turned off" sh -c "sed -n 's/^CONTROL //p' '$log' | head -n 1 | grep -q '101=true'"
+ck "  and off at the end, once the hold is done" sh -c "sed -n 's/^CONTROL //p' '$log' | tail -n 1 | grep -q '101=false'"
+stopfake
+
+echo "a bad chain touches nothing"
+fake
+sc status hold 50C 0:02 hold 99C 0:02
+ck "a bad step at the end: exit 1" exits 1
+ck "  nothing sent, not even the status first" sh -c "! grep -q 'QUERY\|CONTROL' '$log'"
 stopfake
 
 if [ "$slow" = slow ]; then

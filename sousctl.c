@@ -435,19 +435,6 @@ set_temp(tuya_device_t *d, int target_c_x10)
         exit(1);
 }
 
-static void
-power_off(tuya_device_t *d)
-{
-        char *resp = tuya_turn_off(d, DPS_POWER);
-        if (resp) {
-                tprintf("power off\n");
-                if (verbose) tprintf("  %s\n", resp);
-                tuya_free_string(resp);
-        } else {
-                tprintf("power off — unconfirmed\n");
-        }
-}
-
 /* ------------------------------------------------------------------ */
 /*  Temperature helpers                                                 */
 /* ------------------------------------------------------------------ */
@@ -821,6 +808,8 @@ struct phase {
         bool   is_pause;
         bool   is_temp;
         bool   is_circulate;
+        /* the steps that are not a schedule: they too run in their place */
+        bool   is_peek, is_status, is_read, is_off;
 };
 
 /* circulate: the cooker on, its target here, under any liquid water, so it
@@ -830,9 +819,8 @@ struct phase {
 static const int CIRCULATE_TARGET = 0;
 
 static int
-run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
+run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
 {
-        (void)poweroff;
         for (int pi = 0; pi < nphases; pi++) {
                 struct phase *ph = &phases[pi];
                 /* a ramp moves its target once a poll (2026-12-03: every
@@ -844,7 +832,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
 
                 if (ph->is_temp) {
                         vlog("phase %d: temp %.1f C\n",
-                            pi + 1, ph->start / 10.0);
+                            pi + number, ph->start / 10.0);
                         set_temp(d, ph->start);
                         wait_for_temp(d, ph->start, false);
                         tprintf("temp %.1f C\n", ph->start / 10.0);
@@ -853,7 +841,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
 
                 if (ph->is_circulate) {
                         int el = 0, first = -1, last = -1;
-                        vlog("phase %d: circulate %d:%02d\n", pi + 1,
+                        vlog("phase %d: circulate %d:%02d\n", pi + number,
                             ph->duration_secs / 60, ph->duration_secs % 60);
                         set_temp(d, CIRCULATE_TARGET);
                         {       /* the cooker's own timer, as for a hold */
@@ -904,7 +892,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
 
                 if (ph->is_pause) {
                         vlog("phase %d: pause %d:%02d\n",
-                            pi + 1, ph->duration_secs / 60,
+                            pi + number, ph->duration_secs / 60,
                             ph->duration_secs % 60);
                         tprintf("pause %d:%02d\n",
                             ph->duration_secs / 60, ph->duration_secs % 60);
@@ -921,7 +909,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
 
                 if (ph->is_hold) {
                         vlog("phase %d: hold %.1f C for %d:%02d\n",
-                            pi + 1, ph->start / 10.0,
+                            pi + number, ph->start / 10.0,
                             ph->duration_secs / 60, ph->duration_secs % 60);
 
                         set_temp(d, ph->start);
@@ -1040,7 +1028,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                 } else {
                         vlog("phase %d: ramp %.1f -> %.1f C over %d:%02d"
                             " (%d steps)\n",
-                            pi + 1, ph->start / 10.0, ph->end / 10.0,
+                            pi + number, ph->start / 10.0, ph->end / 10.0,
                             ph->duration_secs / 60, ph->duration_secs % 60,
                             steps);
                         tprintf("ramp %.1f -> %.1f C over %d:%02d"
@@ -1126,8 +1114,6 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                 }
                 if (g_interrupted) break;
         }
-
-        tprintf("\ndone.\n");
         return 0;
 }
 
@@ -1252,7 +1238,9 @@ usage(const char *prog)
 "  %s temp 55C hold 55C 1:00:00\n"
 "  %s -n ramp 20C 85C 60:00\n"
 "\n"
-"Power-off is implicit at end of every chain and on crash/kill.\n"
+"The chain is checked whole, then runs in the order written.  A chain\n"
+"with ramp, hold, pause or circulate ends with the cooker off; so does\n"
+"^C or kill.\n"
 "\n"
 "Ramp durations are minimums: if the water hasn't reached the target\n"
 "by the end of a phase, sousctl waits until it catches up before\n"
@@ -1335,152 +1323,41 @@ main(int argc, char **argv)
                 resolve_mac(&cfg);
         }
 
-        /* Build phase list from the SoX-style command chain */
+        /* The chain, read and checked whole before anything is sent: a bad
+           step anywhere stops it with the cooker untouched (the author,
+           2026-12-03: "run strictly in order").  Then every step runs in
+           the order written, on one connection. */
         struct phase *phases = NULL;
         int nphases = 0, nalloc = 0;
 
         i = optind;
-        while (i < argc && !g_interrupted) {   /* ^C ends the chain here */
+        while (i < argc) {
                 const char *cmd = argv[i++];
+                struct phase ph;
+                bool ok;
+                memset(&ph, 0, sizeof(ph));
 
-                if (strcmp(cmd, "peek") == 0) {
-                        if (dry_run) {
-                                tprintf("[dry run] peek\n"); continue;
-                        }
-                        /* read-only, and deliberately past the lock: the
-                           cooker serves one connection well, so the sousctl
-                           holding it may miss a command while this runs */
-                        char pid[32];
-                        if (lock_busy(cfg.device_id, pid, sizeof(pid)))
-                                fprintf(stderr, "note: sousctl (pid %s) is"
-                                    " controlling this cooker; peeking"
-                                    " anyway\n", pid);
-                        tuya_device_t *d = tuya_create(cfg.device_id,
-                            cfg.ip, cfg.local_key, cfg.version);
-                        if (!d) {
-                                fprintf(stderr, "error: connect failed\n");
-                                free(phases); return 1;
-                        }
-                        cmd_status(d);
-                        tuya_disconnect(d); tuya_destroy(d);
-                        continue;
-                }
-
-                if (strcmp(cmd, "status") == 0) {
-                        if (dry_run) {
-                                tprintf("[dry run] status\n"); continue;
-                        }
-                        if (take_lock(cfg.device_id, false) < 0) {
-                                free(phases); return 1;
-                        }
-                        tuya_device_t *d = tuya_create(cfg.device_id,
-                            cfg.ip, cfg.local_key, cfg.version);
-                        if (!d) {
-                                fprintf(stderr, "error: connect failed\n");
-                                free(phases); return 1;
-                        }
-                        cmd_status(d);
-                        tuya_disconnect(d); tuya_destroy(d);
-                        continue;
-                }
-
-                if (strcmp(cmd, "read") == 0) {
-                        if (dry_run) {
-                                tprintf("[dry run] read\n"); continue;
-                        }
-                        if (take_lock(cfg.device_id, false) < 0) {
-                                free(phases); return 1;
-                        }
-                        tuya_device_t *d = tuya_create(cfg.device_id,
-                            cfg.ip, cfg.local_key, cfg.version);
-                        if (!d) {
-                                fprintf(stderr, "error: connect failed\n");
-                                free(phases); return 1;
-                        }
-                        cmd_read(d);
-                        tuya_disconnect(d); tuya_destroy(d);
-                        continue;
-                }
-
-                if (strcmp(cmd, "off") == 0) {
-                        if (dry_run) {
-                                tprintf("[dry run] off\n"); continue;
-                        }
-                        if (take_lock(cfg.device_id, true) < 0) {
-                                free(phases); return 1;
-                        }
-                        tuya_device_t *d = tuya_create(cfg.device_id,
-                            cfg.ip, cfg.local_key, cfg.version);
-                        if (!d) {
-                                fprintf(stderr, "error: connect failed\n");
-                                free(phases); return 1;
-                        }
-                        power_off(d);
-                        tuya_disconnect(d); tuya_destroy(d);
-                        continue;
-                }
-
-                if (strcmp(cmd, "temp") == 0) {
+                if (strcmp(cmd, "peek") == 0)
+                        ph.is_peek = true;
+                else if (strcmp(cmd, "status") == 0)
+                        ph.is_status = true;
+                else if (strcmp(cmd, "read") == 0)
+                        ph.is_read = true;
+                else if (strcmp(cmd, "off") == 0)
+                        ph.is_off = true;
+                else if (strcmp(cmd, "temp") == 0) {
                         if (i >= argc) {
                                 fprintf(stderr, "error: temp needs TEMP\n");
                                 free(phases); return 1;
                         }
-                        bool ok;
-                        int t = parse_temp(argv[i++], &ok);
+                        ph.start = ph.end = parse_temp(argv[i++], &ok);
                         if (!ok) {
                                 fprintf(stderr, "error: bad temp '%s' (0 to 96.0 C, 32 to 204.8 F)\n",
                                     argv[i - 1]);
                                 free(phases); return 1;
                         }
-                        /* If phases already exist, accumulate so temp
-                           interleaves correctly with ramp/hold/pause. */
-                        if (nphases > 0) {
-                                struct phase ph;
-                                memset(&ph, 0, sizeof(ph));
-                                ph.start   = t;
-                                ph.end     = t;
-                                ph.is_temp = true;
-                                if (nphases >= nalloc) {
-                                        nalloc = nalloc ? nalloc * 2 : 4;
-                                        phases = realloc(phases,
-                                            (size_t)nalloc * sizeof(*phases));
-                                        if (!phases) {
-                                                fprintf(stderr,
-                                                    "error: out of memory\n");
-                                                return 1;
-                                        }
-                                }
-                                phases[nphases++] = ph;
-                                continue;
-                        }
-                        if (dry_run) {
-                                tprintf("[dry run] temp %.1f C\n", t / 10.0);
-                                continue;
-                        }
-                        if (take_lock(cfg.device_id, false) < 0) {
-                                free(phases); return 1;
-                        }
-                        tuya_device_t *d = tuya_create(cfg.device_id,
-                            cfg.ip, cfg.local_key, cfg.version);
-                        if (!d) {
-                                fprintf(stderr, "error: connect failed\n");
-                                free(phases); return 1;
-                        }
-                        {
-                                char *resp = tuya_turn_on(d, DPS_POWER);
-                                if (resp) {
-                                        if (verbose) tprintf("  %s\n", resp);
-                                        tuya_free_string(resp);
-                                }
-                        }
-                        set_temp(d, t);
-                        tprintf("temp %.1f C\n", t / 10.0);
-                        if (i < argc) wait_for_temp(d, t, false);
-                        tuya_disconnect(d); tuya_destroy(d);
-                        continue;
-                }
-
-                if (strcmp(cmd, "ramp") == 0 || strcmp(cmd, "hold") == 0) {
+                        ph.is_temp = true;
+                } else if (strcmp(cmd, "ramp") == 0 || strcmp(cmd, "hold") == 0) {
                         bool is_hold = (strcmp(cmd, "hold") == 0);
                         int needed = is_hold ? 2 : 3;
                         if (i + needed > argc) {
@@ -1488,58 +1365,29 @@ main(int argc, char **argv)
                                     cmd, needed);
                                 free(phases); return 1;
                         }
-                        bool ok;
-                        struct phase ph;
-                        memset(&ph, 0, sizeof(ph));
-
-                        if (is_hold) {
-                                ph.start = parse_temp(argv[i++], &ok);
-                                ph.end   = ph.start;
-                                ph.is_hold = true;
-                        } else {
-                                ph.start = parse_temp(argv[i++], &ok);
-                                if (!ok) {
-                                        fprintf(stderr, "error: bad temp '%s' (0 to 96.0 C, 32 to 204.8 F)\n",
-                                            argv[i - 1]);
-                                        free(phases); return 1;
-                                }
+                        ph.start = parse_temp(argv[i++], &ok);
+                        if (ok && !is_hold)
                                 ph.end = parse_temp(argv[i++], &ok);
-                                ph.is_hold = (ph.start == ph.end);
-                        }
+                        else
+                                ph.end = ph.start;
                         if (!ok) {
                                 fprintf(stderr, "error: bad temp '%s' (0 to 96.0 C, 32 to 204.8 F)\n",
                                     argv[i - 1]);
                                 free(phases); return 1;
                         }
+                        ph.is_hold = (ph.start == ph.end);
                         ph.duration_secs = parse_duration(argv[i++], &ok);
                         if (!ok || ph.duration_secs < 1) {
                                 fprintf(stderr, "error: bad duration '%s' (1 second to 99:59:00, 5999 minutes)\n",
                                     argv[i - 1]);
                                 free(phases); return 1;
                         }
-
-                        if (nphases >= nalloc) {
-                                nalloc = nalloc ? nalloc * 2 : 4;
-                                phases = realloc(phases,
-                                    (size_t)nalloc * sizeof(*phases));
-                                if (!phases) {
-                                        fprintf(stderr, "error: out of memory\n");
-                                        return 1;
-                                }
-                        }
-                        phases[nphases++] = ph;
-                        continue;
-                }
-
-                if (strcmp(cmd, "pause") == 0
+                } else if (strcmp(cmd, "pause") == 0
                     || strcmp(cmd, "circulate") == 0) {
                         if (i >= argc) {
                                 fprintf(stderr, "error: %s needs TIME\n", cmd);
                                 free(phases); return 1;
                         }
-                        bool ok;
-                        struct phase ph;
-                        memset(&ph, 0, sizeof(ph));
                         if (strcmp(cmd, "pause") == 0)
                                 ph.is_pause = true;
                         else
@@ -1550,119 +1398,192 @@ main(int argc, char **argv)
                                     argv[i - 1]);
                                 free(phases); return 1;
                         }
-                        if (nphases >= nalloc) {
-                                nalloc = nalloc ? nalloc * 2 : 4;
-                                phases = realloc(phases,
-                                    (size_t)nalloc * sizeof(*phases));
-                                if (!phases) {
-                                        fprintf(stderr, "error: out of memory\n");
-                                        return 1;
-                                }
+                } else {
+                        fprintf(stderr, "error: unknown command '%s'\n", cmd);
+                        usage(prog); free(phases); return 1;
+                }
+
+                if (nphases >= nalloc) {
+                        nalloc = nalloc ? nalloc * 2 : 4;
+                        struct phase *np = realloc(phases,
+                            (size_t)nalloc * sizeof(*phases));
+                        if (!np) {
+                                fprintf(stderr, "error: out of memory\n");
+                                free(phases); return 1;
                         }
-                        phases[nphases++] = ph;
+                        phases = np;
+                }
+                phases[nphases++] = ph;
+        }
+
+        /* A chain with a schedule (ramp, hold, pause, circulate) ends with
+           the cooker off; one without (status, a lone temp...) leaves it as
+           it is.  Only peek needs no lock; a chain of off and peek only
+           warns when another sousctl holds the cooker. */
+        bool sched = false, lock = false, quiet = true;
+        for (int k = 0; k < nphases; k++) {
+                struct phase *ph = &phases[k];
+                bool immediate = ph->is_peek || ph->is_status || ph->is_read
+                    || ph->is_off || ph->is_temp;
+                if (!immediate)
+                        sched = true;
+                if (!ph->is_peek)
+                        lock = true;
+                if (!ph->is_peek && !ph->is_off)
+                        quiet = false;
+        }
+        bool ends_off = nphases > 0 && phases[nphases - 1].is_off;
+
+        if (dry_run) {
+                if (sched)
+                        tprintf("[dry run]\n");
+                for (int k = 0; k < nphases; k++) {
+                        struct phase *ph = &phases[k];
+                        const char *pre = sched ? "  " : "[dry run] ";
+                        if (ph->is_peek || ph->is_status || ph->is_read
+                            || ph->is_off) {
+                                tprintf("%s%s\n", pre, ph->is_peek ? "peek"
+                                    : ph->is_status ? "status"
+                                    : ph->is_read ? "read" : "off");
+                                continue;
+                        }
+                        if (ph->is_temp) {
+                                tprintf(sched ? "  temp  %.1f C\n"
+                                    : "[dry run] temp %.1f C\n",
+                                    ph->start / 10.0);
+                                continue;
+                        }
+                        if (ph->is_circulate) {
+                                tprintf("  circulate %d:%02d"
+                                    " (target %.1f C: no heat)\n",
+                                    ph->duration_secs / 60,
+                                    ph->duration_secs % 60,
+                                    CIRCULATE_TARGET / 10.0);
+                                continue;
+                        }
+                        if (ph->is_pause) {
+                                tprintf("  pause %d:%02d\n",
+                                    ph->duration_secs / 60,
+                                    ph->duration_secs % 60);
+                                continue;
+                        }
+                        const char *label =
+                            ph->is_hold ? "hold" : "ramp";
+                        char buf[128];
+                        int len = snprintf(buf, sizeof(buf),
+                            "  %s  %.1f C", label, ph->start / 10.0);
+                        if (!ph->is_hold)
+                                len += snprintf(buf + len,
+                                    sizeof(buf) - (size_t)len,
+                                    " -> %.1f C", ph->end / 10.0);
+                        snprintf(buf + len, sizeof(buf) - (size_t)len,
+                            "  %d:%02d\n", ph->duration_secs / 60,
+                            ph->duration_secs % 60);
+                        tprintf("%s", buf);
+                }
+                if (sched && !ends_off)
+                        tprintf("  off (implicit)\n");
+                if (!sched)
+                        print_elapsed();
+                free(phases);
+                return 0;
+        }
+
+        /* peek is deliberately past the lock: the cooker serves one
+           connection well, so the sousctl holding it may miss a command
+           while this reads */
+        if (!lock) {
+                char pid[32];
+                if (lock_busy(cfg.device_id, pid, sizeof(pid)))
+                        fprintf(stderr, "note: sousctl (pid %s) is"
+                            " controlling this cooker; peeking anyway\n", pid);
+        }
+
+        if (lock && take_lock(cfg.device_id, quiet) < 0) {
+                free(phases); return 1;
+        }
+        tuya_device_t *d = tuya_create(cfg.device_id,
+            cfg.ip, cfg.local_key, cfg.version);
+        if (!d) {
+                fprintf(stderr, "error: connect to %s failed\n", cfg.ip);
+                free(phases); return 1;
+        }
+        vlog("connected to %s (v%s)\n", cfg.ip, cfg.version);
+
+        bool powered = false;   /* turned on by this run, not since off */
+        int r = 0;
+        for (int k = 0; k < nphases && !g_interrupted; k++) {
+                struct phase *ph = &phases[k];
+                if (k > 0)
+                        tuya_reconnect(d);   /* the cooker drops idle connections */
+
+                if (ph->is_peek || ph->is_status) {
+                        cmd_status(d);
+                        continue;
+                }
+                if (ph->is_read) {
+                        cmd_read(d);
+                        continue;
+                }
+                if (ph->is_off) {
+                        verified_off(d);
+                        powered = false;
                         continue;
                 }
 
-                fprintf(stderr, "error: unknown command '%s'\n", cmd);
-                usage(prog); free(phases); return 1;
-        }
-
-        /* Execute accumulated phases */
-        if (nphases > 0 && !g_interrupted) {
-                if (dry_run) {
-                        tprintf("[dry run]\n");
-                        for (int p = 0; p < nphases; p++) {
-                                struct phase *ph = &phases[p];
-                                if (ph->is_temp) {
-                                        tprintf("  temp  %.1f C\n",
-                                            ph->start / 10.0);
-                                        continue;
-                                }
-                                if (ph->is_circulate) {
-                                        tprintf("  circulate %d:%02d"
-                                            " (target %.1f C: no heat)\n",
-                                            ph->duration_secs / 60,
-                                            ph->duration_secs % 60,
-                                            CIRCULATE_TARGET / 10.0);
-                                        continue;
-                                }
-                                if (ph->is_pause) {
-                                        tprintf("  pause %d:%02d\n",
-                                            ph->duration_secs / 60,
-                                            ph->duration_secs % 60);
-                                        continue;
-                                }
-                                const char *label =
-                                    ph->is_hold ? "hold" : "ramp";
-                                char buf[128];
-                                int len = snprintf(buf, sizeof(buf),
-                                    "  %s  %.1f C", label,
-                                    ph->start / 10.0);
-                                if (!ph->is_hold)
-                                        len += snprintf(buf + len,
-                                            sizeof(buf) - (size_t)len,
-                                            " -> %.1f C", ph->end / 10.0);
-                                snprintf(buf + len,
-                                    sizeof(buf) - (size_t)len,
-                                    "  %d:%02d\n",
-                                    ph->duration_secs / 60,
-                                    ph->duration_secs % 60);
-                                tprintf("%s", buf);
-                        }
-                        tprintf("  off (implicit)\n");
-                        free(phases);
-                        return 0;
-                }
-
-                if (take_lock(cfg.device_id, false) < 0) {
-                        free(phases); return 1;
-                }
-                tuya_device_t *d = tuya_create(cfg.device_id,
-                    cfg.ip, cfg.local_key, cfg.version);
-                if (!d) {
-                        fprintf(stderr, "error: connect to %s failed\n",
-                            cfg.ip);
-                        free(phases); return 1;
-                }
-
-                vlog("connected to %s (v%s)\n", cfg.ip, cfg.version);
-                /* a chain that starts by circulating must never heat: the
-                   target goes under the water before the power comes on */
-                if (phases[0].is_circulate)
-                        tuya_free_string(tuya_set_value_int(d,
-                            DPS_TARGET_TEMP, CIRCULATE_TARGET));
-                tuya_free_string(tuya_turn_on(d, DPS_POWER));   /* the reply is not needed */
-                sleep(2);
-                {
-                        char *s = tuya_status(d);
-                        bool on = false;
+                /* everything but pause needs the cooker on */
+                if (!ph->is_pause && !powered) {
+                        /* circulating must never heat: the target goes
+                           under the water before the power comes on */
+                        if (ph->is_circulate)
+                                tuya_free_string(tuya_set_value_int(d,
+                                    DPS_TARGET_TEMP, CIRCULATE_TARGET));
+                        char *s = tuya_turn_on(d, DPS_POWER);
                         if (s) {
-                                const char *p = strstr(s, "\"101\"");
-                                if (p) {
-                                        p = strchr(p, ':');
-                                        if (p) on = (strncmp(p+1,"true",4)==0);
-                                }
                                 if (verbose) tprintf("  %s\n", s);
                                 tuya_free_string(s);
                         }
-                        tprintf("power %s\n", on ? "on" : "OFF — check device");
+                        powered = true;
+                        if (sched) {
+                                bool on = false;
+                                sleep(2);
+                                s = tuya_status(d);
+                                if (s) {
+                                        const char *q = strstr(s, "\"101\"");
+                                        if (q && (q = strchr(q, ':')))
+                                                on = strncmp(q + 1, "true", 4) == 0;
+                                        if (verbose) tprintf("  %s\n", s);
+                                        tuya_free_string(s);
+                                }
+                                tprintf("power %s\n",
+                                    on ? "on" : "OFF — check device");
+                        }
                 }
 
-                int r = run_ramp(d, phases, nphases, true);
-                /* implicit off at end of chain — verified */
-                if (!dry_run) {
-                        verified_off(d);
-                        print_elapsed();
-                        tuya_disconnect(d);
-                        tuya_destroy(d);
+                if (ph->is_temp && !sched) {
+                        /* a temp outside a schedule: set, and wait for the
+                           water only when more follows */
+                        set_temp(d, ph->start);
+                        tprintf("temp %.1f C\n", ph->start / 10.0);
+                        if (k + 1 < nphases)
+                                wait_for_temp(d, ph->start, false);
+                        continue;
                 }
-                free(phases);
-                /* interrupted: 128 + the signal, as a shell reports it */
-                return g_signal ? 128 + g_signal : r;
+                r = run_ramp(d, ph, 1, k + 1);
         }
 
-
-        free(phases);
+        /* the end: a schedule, or an interruption after this run turned the
+           cooker on, leaves it off, confirmed */
+        if ((sched && !ends_off) || (g_interrupted && powered)) {
+                if (sched)
+                        tprintf("\ndone.\n");
+                verified_off(d);
+        } else if (sched)
+                tprintf("\ndone.\n");
         print_elapsed();
-        return g_signal ? 128 + g_signal : 0;
+        tuya_disconnect(d);
+        tuya_destroy(d);
+        free(phases);
+        /* interrupted: 128 + the signal, as a shell reports it */
+        return g_signal ? 128 + g_signal : r;
 }

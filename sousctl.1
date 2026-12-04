@@ -31,34 +31,33 @@ says so when it finds it and no
 Commands chain SoX-style: each command consumes its own arguments,
 then the next word is the next command.
 .PP
-There are two kinds of command.
-.BR status ,
-.BR peek ,
-.BR read ,
-.BR off ,
-and a
-.B temp
-that comes before any
-.BR ramp ,
-.B hold
-or
-.BR pause ,
-run as soon as they are read, each on a connection of its own.
+The whole chain is read and checked first; a mistake anywhere in it stops
+sousctl before anything is sent to the cooker.  Then the commands run one
+after another, in the order written, on one connection.
+The cooker is turned on just before the first command that needs it
+.RB ( temp ,
 .BR ramp ,
 .BR hold ,
-.BR pause ,
-.BR circulate ,
-and a
-.B temp
-after one of them, are a schedule: it runs when the whole chain has been
-read, and the cooker is powered off when it ends or is interrupted.
-So in
-.B "sousctl ramp 25C 50C 30:00 off"
-the
-.B off
-runs first, and a mistake late in a chain is found only after the
-commands before it have run.
-(This is to change: see BUGS.)
+.BR circulate ),
+and again after an
+.BR off ;
+.B pause
+leaves it as it is.
+A chain with a
+.BR ramp ,
+.BR hold ,
+.B pause
+or
+.B circulate
+in it is a schedule: when it ends the cooker is powered off, confirmed,
+unless its last command was
+.BR off .
+A chain without one
+.RB ( status ,
+or a lone
+.BR temp )
+leaves the cooker as it is.
+When sousctl is interrupted, it powers the cooker off if it turned it on.
 .SH OPTIONS
 .TP
 \fB\-h\fR
@@ -290,9 +289,6 @@ it: 130 for
 129 for
 .BR SIGHUP .
 .SH BUGS
-Being fixed, each with a test (NEWS): the immediate commands run before
-the schedule.
-.PP
 There is no guard against
 .B sousctl
 itself crashing: the cooker keeps heating.  In a

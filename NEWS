@@ -35,6 +35,17 @@ sousctl NEWS
   with sets the target at most 1.0 C above the water, and raises it as
   the water rises.
 
+* A chain runs strictly in the order written (the author, 2026-12-03).
+  It is read and checked whole first, so a mistake anywhere stops it
+  with the cooker untouched; then every command runs in its place, on
+  one connection.  Before, status, read, off and a leading temp ran as
+  they were read, before the schedule: "hold 50C 1:00 off" turned the
+  cooker off first, then held.  The cooker is turned on just before
+  the first command that needs it, and again after an off; pause no
+  longer turns it on.  A schedule still ends with a confirmed off,
+  unless its last command is off.  off is always confirmed now (as
+  sousctl(1) said it was).
+
 * An interrupted chain exits with 128 plus the signal (130 for ^C,
   143 for SIGTERM, 129 for SIGHUP), not 0.
 
