@@ -72,7 +72,7 @@ static struct {
 } st = { 0, 500, 200, 0, 1, 1 };
 
 static uint8_t key[16];
-static FILE *logf;
+static FILE *reqlog;
 static int rate, drops, offdrops, e2_after = -1, queries_on;
 
 static uint32_t
@@ -183,15 +183,15 @@ apply(const char *json)
 	const char *d = strstr(json, "\"dps\"");
 	if (!d || !(d = strchr(d, '{')))
 		return;
-	fprintf(logf, "CONTROL");
+	fprintf(reqlog, "CONTROL");
 	for (const char *p = d + 1; *p && *p != '}';) {
 		int dp;
 		char val[32];
 		if (sscanf(p, " \"%d\" : %31[^,}]", &dp, val) != 2)
 			break;
-		fprintf(logf, " %d=%s", dp, val);
+		fprintf(reqlog, " %d=%s", dp, val);
 		if (dp == 101 && strcmp(val, "true") != 0 && offdrops != 0) {
-			fprintf(logf, "(dropped)");
+			fprintf(reqlog, "(dropped)");
 			if (offdrops > 0)
 				offdrops--;
 		} else if (dp == 101) {
@@ -200,7 +200,7 @@ apply(const char *json)
 				st.fault &= ~2;                 /* on, in water: E2 clears */
 		} else if (dp == 103) {
 			if (drops != 0) {
-				fprintf(logf, "(dropped)");
+				fprintf(reqlog, "(dropped)");
 				if (drops > 0)
 					drops--;
 			} else
@@ -214,13 +214,13 @@ apply(const char *json)
 			break;
 		p = c + 1;
 	}
-	fprintf(logf, "\n");
+	fprintf(reqlog, "\n");
 }
 
 static void
 on_query(void)
 {
-	fprintf(logf, "QUERY\n");
+	fprintf(reqlog, "QUERY\n");
 	if (!st.power)
 		return;
 	queries_on++;
@@ -228,7 +228,7 @@ on_query(void)
 		st.fault |= 2;
 		st.power = 0;                   /* the real cooker turns itself off on E2 */
 		e2_after = -1;                  /* once */
-		fprintf(logf, "E2\n");
+		fprintf(reqlog, "E2\n");
 		return;
 	}
 	if (rate == 0)
@@ -281,11 +281,11 @@ serve(struct client *c)
 				snprintf(reply, sizeof reply, "{\"devId\":\"fake\",\"dps\":%s}", dps);
 				send_frame(fd, seq, CMD_DP_QUERY, reply, 0);
 			} else if (cmd == CMD_HEART_BEAT) {
-				fprintf(logf, "HEART_BEAT\n");
+				fprintf(reqlog, "HEART_BEAT\n");
 				send_frame(fd, seq, CMD_HEART_BEAT, "{}", 0);
 			} else
-				fprintf(logf, "COMMAND %d%s\n", cmd, json ? "" : " (not decrypted)");
-			fflush(logf);
+				fprintf(reqlog, "COMMAND %d%s\n", cmd, json ? "" : " (not decrypted)");
+			fflush(reqlog);
 			free(json);
 			memmove(buf, buf + total, have - total);
 			have -= total;
@@ -319,7 +319,7 @@ main(int argc, char **argv)
 		return 2;
 	}
 	memcpy(key, keytext, 16);
-	if (!(logf = fopen(logpath, "w"))) {
+	if (!(reqlog = fopen(logpath, "w"))) {
 		perror(logpath);
 		return 2;
 	}
@@ -358,8 +358,8 @@ main(int argc, char **argv)
 			    && serve(&cl[i]) != 0) {
 				close(cl[i].fd);
 				cl[i].fd = -1;
-				fprintf(logf, "CLOSE\n");
-				fflush(logf);
+				fprintf(reqlog, "CLOSE\n");
+				fflush(reqlog);
 			}
 		if (pf[0].revents & POLLIN) {
 			int fd = accept(ls, NULL, NULL), i;
@@ -370,8 +370,8 @@ main(int argc, char **argv)
 			else if (fd >= 0) {
 				cl[i].fd = fd;
 				cl[i].have = 0;
-				fprintf(logf, "CONNECT\n");
-				fflush(logf);
+				fprintf(reqlog, "CONNECT\n");
+				fflush(reqlog);
 			}
 		}
 	}

@@ -175,12 +175,20 @@ static const int FAULT_E2_MASK     = 2;
    re-immersed — probe immediately. */
 static const int REIMMERSE_DELTA   = 30;  /* 3.0 C */
 
+/* sleep SECS seconds; a count below one sleeps not at all (sleep takes
+   an unsigned, and every count here is an int) */
+static void
+snooze(int secs)
+{
+        if (secs > 0)
+                sleep((unsigned)secs);
+}
+
 static void
 print_elapsed(void)
 {
         time_t now = time(NULL);
         int elapsed = (int)(now - start_time);
-        struct tm *lt = localtime(&now);
         tprintf("elapsed %d:%02d:%02d\n",
             elapsed / 3600, (elapsed % 3600) / 60, elapsed % 60);
 }
@@ -197,7 +205,7 @@ verified_off(tuya_device_t *d)
                 tuya_reconnect(d);
                 char *r = tuya_turn_off(d, DPS_POWER);
                 if (r) tuya_free_string(r);
-                sleep(1);
+                snooze(1);
                 tuya_reconnect(d);
                 char *s = tuya_status(d);
                 if (s) {
@@ -211,7 +219,7 @@ verified_off(tuya_device_t *d)
                 }
                 /* no giving up on ^C: that is when the off matters most
                    (a second ^C still exits at once) */
-                sleep(1 << i);
+                snooze(1 << i);
         }
         tprintf("ALARM: could not confirm power off"
             " — device may still be heating\n");
@@ -239,6 +247,18 @@ struct config {
         char version[8];
 };
 
+/* SRC into DST of SIZE bytes, whole: false (and nothing copied) when it
+   does not fit, since a key, an address or a path cut short is wrong */
+static bool
+copy_whole(char *dst, size_t size, const char *src)
+{
+        size_t n = strlen(src);
+        if (n >= size)
+                return false;
+        memcpy(dst, src, n + 1);
+        return true;
+}
+
 static int
 read_config(const char *path, struct config *cfg)
 {
@@ -254,7 +274,7 @@ read_config(const char *path, struct config *cfg)
         size_t i;
 
         memset(cfg, 0, sizeof(*cfg));
-        strncpy(cfg->version, "3.5", sizeof(cfg->version) - 1);
+        copy_whole(cfg->version, sizeof(cfg->version), "3.5");
 
         /* seatuya.conf(5), read by the parser hbnf generates in libseatuya */
         conf = tuya_conf_load(path);
@@ -264,8 +284,14 @@ read_config(const char *path, struct config *cfg)
                 return -1;
         }
         for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
-                if ((v = tuya_conf_get(conf, "sousvide", keys[i])) != NULL)
-                        strncpy(dst[i], v, size[i] - 1);
+                if ((v = tuya_conf_get(conf, "sousvide", keys[i])) != NULL
+                    && !copy_whole(dst[i], size[i], v)) {
+                        fprintf(stderr, "error: %s: [sousvide] %s is too long"
+                            " (at most %zu characters)\n", path, keys[i],
+                            size[i] - 1);
+                        tuya_conf_free(conf);
+                        return -1;
+                }
         tuya_conf_free(conf);
 
         if (!cfg->device_id[0] || !cfg->local_key[0] || !cfg->ip[0]) {
@@ -312,7 +338,8 @@ resolve_mac(struct config *cfg)
         /* 1. /proc/net/arp — Linux native, and WSL2 virtual iface */
         fp = fopen("/proc/net/arp", "r");
         if (fp) {
-                fgets(line, sizeof(line), fp); /* skip header */
+                if (!fgets(line, sizeof(line), fp))   /* the header */
+                        line[0] = '\0';                 /* empty: no entries */
                 while (fgets(line, sizeof(line), fp)) {
                         if (arp_line_match(line, mac_norm, cfg->ip,
                             sizeof(cfg->ip))) {
@@ -370,13 +397,6 @@ resolve_mac(struct config *cfg)
 
 
 
-static void
-print_response(char *resp)
-{
-        if (resp) { tprintf("  %s\n", resp); tuya_free_string(resp); }
-}
-
-
 /*
  * Set the target (DP 103) and read it back.  A device that is busy, or that
  * serves another connection, may drop the command without a word; then it
@@ -398,7 +418,7 @@ set_temp(tuya_device_t *d, int target_c_x10)
                 if (attempt > 0) {
                         vlog("  target not taken (device has %.1f C),"
                             " retry %d\n", got / 10.0, attempt);
-                        sleep(1u << (attempt - 1));
+                        snooze(1u << (attempt - 1));
                         tuya_reconnect(d);
                 }
                 char *resp = tuya_set_value_int(d, DPS_TARGET_TEMP,
@@ -410,7 +430,7 @@ set_temp(tuya_device_t *d, int target_c_x10)
                 /* read back; the device may report a moment late */
                 for (int look = 0; look < 2; look++) {
                         if (look > 0)
-                                sleep(1);
+                                snooze(1);
                         char *s = tuya_status(d);
                         int v;
                         if (s && parse_dp_int(s, "103", &v) == 0)
@@ -521,7 +541,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                 {
                         int elapsed = 0;
                         while (elapsed < delay) {
-                                sleep(POLL_INTERVAL_SEC);
+                                snooze(POLL_INTERVAL_SEC);
                                 if (g_interrupted) goto shutdown;
                                 elapsed += POLL_INTERVAL_SEC;
                                 tuya_reconnect(d);
@@ -549,7 +569,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                 /* Observe for PROBE_WINDOW_SEC */
                 bool stuck = true;
                 for (int w = 0; w < PROBE_WINDOW_SEC; w += 2) {
-                        sleep(2);
+                        snooze(2);
                         if (g_interrupted) goto shutdown;
                         char *resp = tuya_status(d);
                         if (!resp) continue;
@@ -619,7 +639,7 @@ unwind_windup(tuya_device_t *d, int water, int resume)
         tprintf("  water %.1f C: target %.1f C for %d s, to clear the"
             " cooker's windup\n", water / 10.0, low / 10.0, POLL_INTERVAL_SEC);
         set_temp(d, low);
-        sleep(POLL_INTERVAL_SEC);
+        snooze(POLL_INTERVAL_SEC);
         if (g_interrupted) return;
         set_temp(d, resume);
 }
@@ -632,7 +652,7 @@ wait_for_temp(tuya_device_t *d, int target_c_x10, bool unwind)
         int last_set = -1;     /* not known: a ramp may have left a lead-limited one */
         /* Let device stabilise after power-on / set_temp before
            polling — avoids false E2 trigger on transitional 107. */
-        sleep(5);
+        snooze(5);
         for (;;) {
                 /* every way round the loop passes here: a cooker that
                    cannot be reached, or an E2 recovery, must not hold ^C */
@@ -641,7 +661,7 @@ wait_for_temp(tuya_device_t *d, int target_c_x10, bool unwind)
                 char *resp = tuya_status(d);
                 if (!resp) {
                         vlog("error reading status, retrying...\n");
-                        sleep(POLL_INTERVAL_SEC);
+                        snooze(POLL_INTERVAL_SEC);
                         continue;
                 }
                 int current = parse_dp104(resp);
@@ -658,7 +678,7 @@ wait_for_temp(tuya_device_t *d, int target_c_x10, bool unwind)
 
                 if (current < 0) {
                         vlog("error reading temp, retrying...\n");
-                        sleep(POLL_INTERVAL_SEC);
+                        snooze(POLL_INTERVAL_SEC);
                         if (g_interrupted) return;
                         continue;
                 }
@@ -701,7 +721,7 @@ wait_for_temp(tuya_device_t *d, int target_c_x10, bool unwind)
                 vlog("current %.1f C, target %.1f C (delta %.1f)\n",
                     current / 10.0, target_c_x10 / 10.0,
                     (target_c_x10 - current) / 10.0);
-                sleep(POLL_INTERVAL_SEC);
+                snooze(POLL_INTERVAL_SEC);
                 if (g_interrupted) return;
         }
 }
@@ -865,7 +885,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                 int chunk = POLL_INTERVAL_SEC;
                                 if (el + chunk > ph->duration_secs)
                                         chunk = ph->duration_secs - el;
-                                sleep(chunk);
+                                snooze(chunk);
                                 if (g_interrupted) break;
                                 el += chunk;
                                 tuya_reconnect(d);
@@ -897,7 +917,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                             ph->duration_secs % 60);
                         tprintf("pause %d:%02d\n",
                             ph->duration_secs / 60, ph->duration_secs % 60);
-                        sleep(ph->duration_secs);
+                        snooze(ph->duration_secs);
                         if (g_interrupted) break;
                         continue;
                 }
@@ -944,7 +964,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                 int chunk = POLL_INTERVAL_SEC;
                                 if (hold_elapsed + chunk > ph->duration_secs)
                                         chunk = ph->duration_secs - hold_elapsed;
-                                sleep(chunk);
+                                snooze(chunk);
                                 if (g_interrupted) break;
                                 hold_elapsed += chunk;
 
@@ -1057,7 +1077,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
 
                                 vlog("[%d:%02d] ", i * POLL_INTERVAL_SEC / 60,
                                     i * POLL_INTERVAL_SEC % 60);
-                                sleep(POLL_INTERVAL_SEC);
+                                snooze(POLL_INTERVAL_SEC);
                                 if (g_interrupted) break;
                                 tuya_reconnect(d);
                                 int actual = read_current_temp(d);
@@ -1091,7 +1111,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
 
                         if (remainder > 0) {
                                 tprintf("[holding %d sec] ", remainder);
-                                sleep(remainder);
+                                snooze(remainder);
                                 if (g_interrupted) break;
                         }
 
@@ -1284,11 +1304,23 @@ main(int argc, char **argv)
 
         while ((opt = getopt(argc, argv, "+c:i:nhv")) != -1) {
                 switch (opt) {
-                case 'c': strncpy(config_path, optarg,
-                            sizeof(config_path) - 1);
-                          config_from_cli = true; break;
-                case 'i': strncpy(override_ip, optarg,
-                            sizeof(override_ip) - 1); break;
+                case 'c':
+                        if (!copy_whole(config_path, sizeof(config_path),
+                            optarg)) {
+                                fprintf(stderr, "error: -c: the path is too"
+                                    " long\n");
+                                return 1;
+                        }
+                        config_from_cli = true;
+                        break;
+                case 'i':
+                        if (!copy_whole(override_ip, sizeof(override_ip),
+                            optarg)) {
+                                fprintf(stderr, "error: -i: the address is"
+                                    " too long\n");
+                                return 1;
+                        }
+                        break;
                 case 'n': dry_run = true; break;
                 case 'v': verbose = true; break;
                 default:
@@ -1319,7 +1351,7 @@ main(int argc, char **argv)
         signal(SIGHUP, signal_handler);
         signal(SIGPIPE, SIG_IGN);
         if (override_ip[0]) {
-                strncpy(cfg.ip, override_ip, sizeof(cfg.ip) - 1);
+                copy_whole(cfg.ip, sizeof(cfg.ip), override_ip);   /* same size */
         } else if (cfg.mac[0]) {
                 resolve_mac(&cfg);
         }
@@ -1547,7 +1579,7 @@ main(int argc, char **argv)
                         powered = true;
                         if (sched) {
                                 bool on = false;
-                                sleep(2);
+                                snooze(2);
                                 s = tuya_status(d);
                                 if (s) {
                                         const char *q = strstr(s, "\"101\"");
