@@ -47,6 +47,7 @@ run as soon as they are read, each on a connection of its own.
 .BR ramp ,
 .BR hold ,
 .BR pause ,
+.BR circulate ,
 and a
 .B temp
 after one of them, are a schedule: it runs when the whole chain has been
@@ -142,6 +143,20 @@ with equal start and end.
 Wait for
 .IR TIME ,
 leaving the cooker as it is.
+.TP
+\fBcirculate\fR \fITIME\fR
+Stir the water for
+.I TIME
+without heating it: the cooker is on with its target at 0\ \(deC,
+below any liquid water, so its pump runs and its heater does not.
+The water's temperature is read every 20 seconds (shown with
+.BR \-v )
+and given at the start and the end.
+Useful to keep a bath even while it cools.
+When the chain starts with
+.BR circulate ,
+the target is lowered before the power comes on, so the cooker never
+heats.
 .TP
 .B off
 Power off the device, confirmed by reading DP 101 back.  Implicit at the

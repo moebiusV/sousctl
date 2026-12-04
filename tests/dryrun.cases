@@ -14,3 +14,6 @@ hold 50C 0
 pause 0:30
 temp 50Q
 bogus
+circulate 30:00 hold 50C 10:00 circulate 5
+circulate
+circulate 1:2:3:4

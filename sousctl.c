@@ -762,7 +762,14 @@ struct phase {
         bool   is_hold;
         bool   is_pause;
         bool   is_temp;
+        bool   is_circulate;
 };
+
+/* circulate: the cooker on, its target here, under any liquid water, so it
+   stirs and does not heat (seen 2026-12-03: on with a target of 10.0 C in
+   water at 18.3 C, the water moved and only cooled; seatuya2's
+   db/amend/inkbird_sousvide_cooker.device).  Celsius * 10. */
+static const int CIRCULATE_TARGET = 0;
 
 static int
 run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
@@ -780,6 +787,57 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                         set_temp(d, ph->start);
                         wait_for_temp(d, ph->start);
                         tprintf("temp %.1f C\n", ph->start / 10.0);
+                        continue;
+                }
+
+                if (ph->is_circulate) {
+                        int el = 0, first = -1, last = -1;
+                        vlog("phase %d: circulate %d:%02d\n", pi + 1,
+                            ph->duration_secs / 60, ph->duration_secs % 60);
+                        set_temp(d, CIRCULATE_TARGET);
+                        {       /* the cooker's own timer, as for a hold */
+                                int tm = ph->duration_secs / 60;
+                                if (tm < 1) tm = 1;
+                                tuya_free_string(tuya_set_value_int(d, DPS_TIMER, tm));
+                        }
+                        first = read_current_temp(d);
+                        if (first >= 0)
+                                tprintf("circulate %d:%02d, no heat"
+                                    " (water %.1f C)\n",
+                                    ph->duration_secs / 60,
+                                    ph->duration_secs % 60, first / 10.0);
+                        else
+                                tprintf("circulate %d:%02d, no heat\n",
+                                    ph->duration_secs / 60,
+                                    ph->duration_secs % 60);
+                        last = first;
+                        while (el < ph->duration_secs) {
+                                int chunk = POLL_INTERVAL_SEC;
+                                if (el + chunk > ph->duration_secs)
+                                        chunk = ph->duration_secs - el;
+                                sleep(chunk);
+                                if (g_interrupted) break;
+                                el += chunk;
+                                tuya_reconnect(d);
+                                char *resp = tuya_status(d);
+                                if (!resp) continue;
+                                int actual = parse_dp104(resp);
+                                int dp107  = parse_dp107(resp);
+                                tuya_free_string(resp);
+                                if ((dp107 & FAULT_E2_MASK) != 0) {
+                                        recover_from_fault(d, CIRCULATE_TARGET);
+                                        continue;
+                                }
+                                if (actual >= 0) {
+                                        last = actual;
+                                        vlog("  [%d:%02d] water %.1f C\n",
+                                            el / 60, el % 60, actual / 10.0);
+                                }
+                        }
+                        if (g_interrupted) break;
+                        if (first >= 0 && last >= 0)
+                                tprintf("  water %.1f -> %.1f C\n",
+                                    first / 10.0, last / 10.0);
                         continue;
                 }
 
@@ -1100,6 +1158,7 @@ usage(const char *prog)
 "  ramp START END TIME   linear temperature ramp\n"
 "  hold TEMP TIME        hold at temperature\n"
 "  pause TIME            pause (device keeps running)\n"
+"  circulate TIME        stir without heating: on, the target at 0 C\n"
 "  off                   power off\n"
 "\n"
 "Temperature: NUMBER with optional C or F suffix (default: Celsius).\n"
@@ -1392,15 +1451,19 @@ main(int argc, char **argv)
                         continue;
                 }
 
-                if (strcmp(cmd, "pause") == 0) {
+                if (strcmp(cmd, "pause") == 0
+                    || strcmp(cmd, "circulate") == 0) {
                         if (i >= argc) {
-                                fprintf(stderr, "error: pause needs TIME\n");
+                                fprintf(stderr, "error: %s needs TIME\n", cmd);
                                 free(phases); return 1;
                         }
                         bool ok;
                         struct phase ph;
                         memset(&ph, 0, sizeof(ph));
-                        ph.is_pause = true;
+                        if (strcmp(cmd, "pause") == 0)
+                                ph.is_pause = true;
+                        else
+                                ph.is_circulate = true;
                         ph.duration_secs = parse_duration(argv[i++], &ok);
                         if (!ok || ph.duration_secs < 1) {
                                 fprintf(stderr, "error: bad duration '%s' (1 second to 99:59:00, 5999 minutes)\n",
@@ -1433,6 +1496,14 @@ main(int argc, char **argv)
                                 if (ph->is_temp) {
                                         tprintf("  temp  %.1f C\n",
                                             ph->start / 10.0);
+                                        continue;
+                                }
+                                if (ph->is_circulate) {
+                                        tprintf("  circulate %d:%02d"
+                                            " (target %.1f C: no heat)\n",
+                                            ph->duration_secs / 60,
+                                            ph->duration_secs % 60,
+                                            CIRCULATE_TARGET / 10.0);
                                         continue;
                                 }
                                 if (ph->is_pause) {
@@ -1475,6 +1546,11 @@ main(int argc, char **argv)
                 }
 
                 vlog("connected to %s (v%s)\n", cfg.ip, cfg.version);
+                /* a chain that starts by circulating must never heat: the
+                   target goes under the water before the power comes on */
+                if (phases[0].is_circulate)
+                        tuya_free_string(tuya_set_value_int(d,
+                            DPS_TARGET_TEMP, CIRCULATE_TARGET));
                 tuya_free_string(tuya_turn_on(d, DPS_POWER));   /* the reply is not needed */
                 sleep(2);
                 {

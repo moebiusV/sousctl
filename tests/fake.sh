@@ -121,6 +121,15 @@ ck "  confirmed" grep -q 'power off — confirmed' "$t/int.out"
 xf "  exit status not 0" [ $intexit -ne 0 ]
 stopfake
 
+echo "circulate"
+fake -w 400
+sc circulate 0:05
+ck "circulate 0:05: exit 0" exits 0
+ck "  the target under the water before the power" sh -c "[ \"\$(sed -n 's/^CONTROL //p' '$log' | head -n 2 | tr '\n' ' ')\" = '103=0 101=true ' ]"
+ck "  says no heat" said "no heat"
+ck "  off at the end" sh -c "sed -n 's/^CONTROL //p' '$log' | tail -n 1 | grep -q '101=false'"
+stopfake
+
 echo "the order of a chain"
 fake
 sc hold 50C 0:02 off

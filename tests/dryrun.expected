@@ -82,6 +82,7 @@ Commands (chain SoX-style):
   ramp START END TIME   linear temperature ramp
   hold TEMP TIME        hold at temperature
   pause TIME            pause (device keeps running)
+  circulate TIME        stir without heating: on, the target at 0 C
   off                   power off
 
 Temperature: NUMBER with optional C or F suffix (default: Celsius).
@@ -107,4 +108,17 @@ Global options:
   -i IP      override device IP address
   -n         dry run (print schedule, no device connection)
   -v         verbose (timestamped log to stderr)
+exit 1
+== circulate 30:00 hold 50C 10:00 circulate 5
+[dry run]
+  circulate 30:00 (target 0.0 C: no heat)
+  hold  50.0 C  10:00
+  circulate 5:00 (target 0.0 C: no heat)
+  off (implicit)
+exit 0
+== circulate
+error: circulate needs TIME
+exit 1
+== circulate 1:2:3:4
+error: bad duration '1:2:3:4' (1 second to 99:59:00, 5999 minutes)
 exit 1
