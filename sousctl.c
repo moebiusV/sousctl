@@ -110,7 +110,7 @@ enum inkbird_dps {
 /* Temperature tolerance for catch-up waiting - 0.5 C.  The Inkbird
    PID typically settles within this band. */
 static const int DPS_TOLERANCE     = 5;
-static const int POLL_INTERVAL_SEC = 60;
+static const int POLL_INTERVAL_SEC = 20;
 
 /* Windup guards (2026-12-03).  A big load (July: some 40 L) cannot follow a
    ramp: the cooker runs flat out with the water far below its target, its
