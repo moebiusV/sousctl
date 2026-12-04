@@ -35,6 +35,10 @@ sousctl NEWS
   with sets the target at most 1.0 C above the water, and raises it as
   the water rises.
 
+* Fixed, each with its test: ^C or SIGTERM while sousctl waited for
+  the water and the cooker could not be reached went unheard (the
+  wait retried for ever; a second ^C was the only way out).
+
 * Fixed, each with its test: a temperature is checked against the
   cooker's range, 0 to 96.0 C, and a time against its timer's, 1 second
   to 99:59:00, and anything but digits and colons is refused (hold 99C

@@ -644,6 +644,9 @@ wait_for_temp(tuya_device_t *d, int target_c_x10, bool unwind)
            polling — avoids false E2 trigger on transitional 107. */
         sleep(5);
         for (;;) {
+                /* every way round the loop passes here: a cooker that
+                   cannot be reached, or an E2 recovery, must not hold ^C */
+                if (g_interrupted) return;
                 tuya_reconnect(d);
                 char *resp = tuya_status(d);
                 if (!resp) {

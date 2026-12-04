@@ -121,6 +121,20 @@ ck "  confirmed" grep -q 'power off — confirmed' "$t/int.out"
 xf "  exit status not 0" [ $intexit -ne 0 ]
 stopfake
 
+echo "^C while the cooker is gone"
+fake -r 1
+"$prog" -c "$conf" temp 50C hold 50C 1:00 > "$t/gone.out" 2>&1 &
+gonepid=$!
+sleep 4
+stopfake                        # the cooker is gone: every read fails
+sleep 3
+kill -TERM $gonepid
+i=0
+while kill -0 $gonepid 2>/dev/null && [ $i -lt 180 ]; do sleep 1; i=$((i + 1)); done
+ck "SIGTERM with the cooker gone: sousctl ends (within 3 minutes)" sh -c "! kill -0 $gonepid 2>/dev/null"
+kill -KILL $gonepid 2>/dev/null
+wait $gonepid 2>/dev/null
+
 echo "circulate"
 fake -w 400
 sc circulate 0:05
