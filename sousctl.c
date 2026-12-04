@@ -62,6 +62,7 @@ static bool verbose = false;
 static char override_ip[256] = {0};
 static time_t start_time;
 static volatile sig_atomic_t g_interrupted = 0;
+static volatile sig_atomic_t g_signal = 0;      /* the first one, for the exit status */
 
 static void
 vlog(const char *fmt, ...)
@@ -219,7 +220,8 @@ verified_off(tuya_device_t *d)
 static void
 signal_handler(int sig)
 {
-        (void)sig;
+        if (!g_signal)
+                g_signal = sig;
         if (g_interrupted++)
                 _exit(1);   /* second ^C: give up immediately */
 }
@@ -1338,7 +1340,7 @@ main(int argc, char **argv)
         int nphases = 0, nalloc = 0;
 
         i = optind;
-        while (i < argc) {
+        while (i < argc && !g_interrupted) {   /* ^C ends the chain here */
                 const char *cmd = argv[i++];
 
                 if (strcmp(cmd, "peek") == 0) {
@@ -1566,7 +1568,7 @@ main(int argc, char **argv)
         }
 
         /* Execute accumulated phases */
-        if (nphases > 0) {
+        if (nphases > 0 && !g_interrupted) {
                 if (dry_run) {
                         tprintf("[dry run]\n");
                         for (int p = 0; p < nphases; p++) {
@@ -1655,10 +1657,12 @@ main(int argc, char **argv)
                         tuya_destroy(d);
                 }
                 free(phases);
-                return r;
+                /* interrupted: 128 + the signal, as a shell reports it */
+                return g_signal ? 128 + g_signal : r;
         }
 
 
+        free(phases);
         print_elapsed();
-        return 0;
+        return g_signal ? 128 + g_signal : 0;
 }

@@ -280,12 +280,18 @@ exits at once.
 .B SIGPIPE
 is ignored, so a closed output pipe does not stop the power-off.
 .SH EXIT STATUS
-0 when the chain ran, also when it was interrupted (see BUGS); 1 on an
-error in the chain, a failed connection, or a target the cooker never
-confirmed.
+0 when the chain ran; 1 on an error in the chain, a failed connection,
+or a target the cooker never confirmed; when interrupted, after the
+cooker is powered off, 128 plus the signal's number, as a shell reports
+it: 130 for
+.BR SIGINT ,
+143 for
+.BR SIGTERM ,
+129 for
+.BR SIGHUP .
 .SH BUGS
 Being fixed, each with a test (NEWS): the immediate commands run before
-the schedule; an interrupted chain exits 0.
+the schedule.
 .PP
 There is no guard against
 .B sousctl

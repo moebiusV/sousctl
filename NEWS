@@ -35,6 +35,9 @@ sousctl NEWS
   with sets the target at most 1.0 C above the water, and raises it as
   the water rises.
 
+* An interrupted chain exits with 128 plus the signal (130 for ^C,
+  143 for SIGTERM, 129 for SIGHUP), not 0.
+
 * Fixed, each with its test: ^C or SIGTERM while sousctl waited for
   the water and the cooker could not be reached went unheard (the
   wait retried for ever; a second ^C was the only way out).

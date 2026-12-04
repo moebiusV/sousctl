@@ -118,7 +118,7 @@ wait $holdpid
 intexit=$?
 ck "SIGTERM: the cooker off" sh -c "sed -n 's/^CONTROL //p' '$log' | tail -n 1 | grep -q '101=false'"
 ck "  confirmed" grep -q 'power off — confirmed' "$t/int.out"
-xf "  exit status not 0" [ $intexit -ne 0 ]
+ck "  exit status 143 (128 + SIGTERM)" [ $intexit -eq 143 ]
 stopfake
 
 echo "^C while the cooker is gone"
@@ -134,6 +134,8 @@ while kill -0 $gonepid 2>/dev/null && [ $i -lt 180 ]; do sleep 1; i=$((i + 1)); 
 ck "SIGTERM with the cooker gone: sousctl ends (within 3 minutes)" sh -c "! kill -0 $gonepid 2>/dev/null"
 kill -KILL $gonepid 2>/dev/null
 wait $gonepid 2>/dev/null
+goneexit=$?
+ck "  exit status 143" [ $goneexit -eq 143 ]
 
 echo "circulate"
 fake -w 400
