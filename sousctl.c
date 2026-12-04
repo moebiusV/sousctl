@@ -497,7 +497,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
         }
 
         /* Turn off to silence beeping */
-        tuya_turn_off(d, DPS_POWER);
+        tuya_free_string(tuya_turn_off(d, DPS_POWER));   /* the reply is not needed */
 
         while (probe_count < max_probes) {
                 int delay = (backoff_idx < nlevels)
@@ -530,7 +530,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                 probe_count++;
                 vlog("probe %d/%d: restarting\n", probe_count, max_probes);
                 tuya_reconnect(d);
-                tuya_turn_on(d, DPS_POWER);
+                tuya_free_string(tuya_turn_on(d, DPS_POWER));   /* the reply is not needed */
 
                 /* Observe for PROBE_WINDOW_SEC */
                 bool stuck = true;
@@ -555,7 +555,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                                 tprintf("  re-faulted after %d s"
                                     " (107=0x%02x, st=%s)\n",
                                     w + 2, f107, stat);
-                                tuya_turn_off(d, DPS_POWER);
+                                tuya_free_string(tuya_turn_off(d, DPS_POWER));   /* the reply is not needed */
                                 stuck = false;
                                 break;
                         }
@@ -813,7 +813,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                                 int tm = ph->duration_secs / 60;
                                 if (tm < 1) tm = 1;
                                 vlog("  device timer set to %d min\n", tm);
-                                tuya_set_value_int(d, DPS_TIMER, tm);
+                                tuya_free_string(tuya_set_value_int(d, DPS_TIMER, tm));   /* the reply is not needed */
                         }
                         wait_for_temp(d, ph->start);
                         {
@@ -1475,7 +1475,7 @@ main(int argc, char **argv)
                 }
 
                 vlog("connected to %s (v%s)\n", cfg.ip, cfg.version);
-                tuya_turn_on(d, DPS_POWER);
+                tuya_free_string(tuya_turn_on(d, DPS_POWER));   /* the reply is not needed */
                 sleep(2);
                 {
                         char *s = tuya_status(d);

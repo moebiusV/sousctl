@@ -49,6 +49,27 @@ check: sousctl test_util fakecooker
 check-slow:
 	$(MAKE) check SLOW=slow
 
+# the tests on a build with AddressSanitizer (leaks included) and UBSan; a report
+# makes its case fail.  tests/lsan.supp names the one leak that is seatuya's (tuyapp's).
+SAN = -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
+check-asan: fakecooker
+	mkdir -p san
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SAN) -o san/sousctl sousctl.c sousctl_util.c $(LDFLAGS) $(LIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SAN) -o san/test_util tests/test_util.c sousctl_util.c -lm
+	@export ASAN_OPTIONS=detect_leaks=1 LSAN_OPTIONS=suppressions=$$PWD/tests/lsan.supp \
+	    UBSAN_OPTIONS=halt_on_error=1; failed=0; \
+	if san/test_util > test_util-asan.log 2>&1; \
+	then echo "PASS: test_util, sanitized ($$(tail -n 1 test_util-asan.log))"; \
+	else echo "FAIL: test_util, sanitized (see test_util-asan.log)"; failed=1; fi; \
+	if sh tests/dryrun.sh san/sousctl > test_dryrun-asan.log 2>&1; \
+	then echo "PASS: dry runs, sanitized ($$(tail -n 1 test_dryrun-asan.log))"; \
+	else echo "FAIL: dry runs, sanitized (see test_dryrun-asan.log)"; failed=1; fi; \
+	sh tests/fake.sh san/sousctl ./fakecooker $(SLOW) > test_fake-asan.log 2>&1; r=$$?; \
+	if [ $$r -eq 0 ]; then echo "PASS: the fake cooker, sanitized ($$(tail -n 1 test_fake-asan.log))"; \
+	elif [ $$r -eq 77 ]; then echo "SKIP: the fake cooker ($$(tail -n 1 test_fake-asan.log))"; \
+	else echo "FAIL: the fake cooker, sanitized (see test_fake-asan.log)"; failed=1; fi; \
+	exit $$failed
+
 install: all
 	$(INSTALL) -d $(DESTDIR)$(bindir) $(DESTDIR)$(mandir)/man1 $(DESTDIR)$(docdir)
 	$(INSTALL) -m 755 sousctl $(DESTDIR)$(bindir)
@@ -61,7 +82,7 @@ uninstall:
 
 clean:
 	rm -f sousctl test_util fakecooker *.o *.log
-	rm -rf test_fake.d
+	rm -rf test_fake.d san
 
 distclean: clean
 	rm -f Makefile config.h config.status config.log
@@ -72,4 +93,4 @@ dist:
 	git archive --format=tar --prefix=sousctl-$(VERSION)/ HEAD | gzip -9 > sousctl-$(VERSION).tar.gz
 	@echo sousctl-$(VERSION).tar.gz
 
-.PHONY: all check check-slow install uninstall clean distclean dist
+.PHONY: all check check-slow check-asan install uninstall clean distclean dist
