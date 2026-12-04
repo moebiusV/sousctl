@@ -245,16 +245,29 @@ which only reads.
 A big load cannot follow a ramp: the cooker then heats flat out far below its
 target, its controller's error piles up, and when the water arrives it keeps
 heating, even after the target is lowered, until it has overshot by several
-degrees.  Two guards stop this.  The target sent to the cooker is never more
+degrees.  Three guards stop this.  The target sent to the cooker is never more
 than 1.0\ \(deC above the water, in a ramp and while waiting for a
 .BR temp ,
 .B hold
 or the end of a ramp to be reached; the ramp then runs as fast as the load
-allows, as it would anyway.  In a
+allows, as it would anyway.  While a heating ramp lags so (its target held
+down to the water plus 1.0\ \(deC), the target is set 0.5\ \(deC below the
+water for one poll (20 seconds), so the cooker's controller lets go of
+what it has piled up, and then the ramp resumes: whenever the water comes
+within 0.5\ \(deC of the target, at least every 5 minutes, and once more
+when the water arrives within 0.5\ \(deC of the ramp's end.  A ramp the
+water keeps up with is not reset.  In a
 .BR hold ,
 water more than 0.5\ \(deC over the target switches the heater off until it
 is back at the target; then the heater, the target and the cooker's timer
 are set again.
+.PP
+sousctl reads the cooker every 20 seconds while it waits, holds,
+circulates or ramps.  That interval is one setting in the source,
+.B POLL_INTERVAL_SEC
+in
+.IR sousctl.c ;
+every regular read, and the length of the windup reset, follow it.
 .SH SIGNALS
 .BR SIGINT ,
 .B SIGTERM

@@ -23,6 +23,14 @@ sousctl NEWS
 * The cooker is polled every 20 seconds, not 60, and a ramp moves its
   target at every poll, not once a minute.
 
+* The windup reset: while a heating ramp lags, the target is set 0.5 C
+  under the water for one poll (20 s), then the ramp resumes; when the
+  water comes within 0.5 C of the target, at least every 5 minutes, and
+  on arrival at the ramp's end.
+
+* One polling knob, POLL_INTERVAL_SEC: every regular read of the cooker
+  follows it, the waits during an E2 included (they were every 5 s).
+
 * The windup lead is 1.0 C, not 2.0: a ramp the water cannot keep up
   with sets the target at most 1.0 C above the water, and raises it as
   the water rises.

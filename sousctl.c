@@ -110,6 +110,15 @@ enum inkbird_dps {
 /* Temperature tolerance for catch-up waiting - 0.5 C.  The Inkbird
    PID typically settles within this band. */
 static const int DPS_TOLERANCE     = 5;
+
+/* THE POLLING KNOB (the author, 2026-12-03: "one knob").  Every regular
+   read of the cooker waits this long between reads: the wait for the water,
+   the checks in a hold, circulate, the steps of a ramp, the windup reset's
+   length, and the checks while an E2 is waited out.  Set it to 10, 15, 30
+   or 60 and all of them follow.  Not polling, so not this: the retries
+   after a write the cooker did not take (1, 2, 4, 8 s), the 2 s checks in
+   the 10 s after an E2 restart (the cooker re-faults within 0.4 s), and
+   the short settling pauses after power on. */
 static const int POLL_INTERVAL_SEC = 20;
 
 /* Windup guards (2026-12-03).  A big load (July: some 40 L) cannot follow a
@@ -125,13 +134,28 @@ static const int POLL_INTERVAL_SEC = 20;
 /* LEAD_MAX (1.0 C) is in sousctl_util.h, with lead_limited */
 static const int OVERSHOOT_GUARD   = 5;
 
+/* Unwinding in a heating ramp (the author, 2026-12-03: a target that rose
+   with the water did not stop the windup in July, so "the occasional 20
+   second reset").  The reset sets the target UNWIND_DROP below the water
+   for one poll (POLL_INTERVAL_SEC), so the cooker's controller sees a negative error and lets
+   go of what it has piled up; then the ramp resumes.
+
+   While a heating ramp lags (its target held to LEAD_MAX above the water)
+   the reset is done when the water comes within DPS_TOLERANCE (0.5 C) of
+   the lead-limited target set at the step before, and in any case every
+   UNWIND_EVERY seconds (5 minutes: the assistant's choice, details tbd with
+   the recorder).  A ramp the water keeps up with never sees a large error,
+   and would be reset at every step, so it is not.  On arrival within
+   DPS_TOLERANCE of a heating ramp's end it is done once more. */
+static const int UNWIND_DROP       = 5;
+static const int UNWIND_EVERY      = 300;
+
 /* Fault recovery: probe backoff schedule in seconds, capped at last value.
    E2 (dry-run / low-water) is auto-recoverable with unlimited attempts.
    Non-E2 faults get at most MAX_NON_E2_PROBES attempts then alarm. */
 static const int PROBE_BACKOFF[]   = {30, 60, 120};
 static const int PROBE_BACKOFF_CAP = 120;
 static const int PROBE_WINDOW_SEC  = 10;
-static const int FAULT_POLL_SEC    = 5;
 static const int MAX_NON_E2_PROBES = 2;
 
 /* DP 107 fault bitfield (confirmed by tuya-local YAML).
@@ -507,9 +531,9 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                 {
                         int elapsed = 0;
                         while (elapsed < delay) {
-                                sleep(FAULT_POLL_SEC);
+                                sleep(POLL_INTERVAL_SEC);
                                 if (g_interrupted) goto shutdown;
-                                elapsed += FAULT_POLL_SEC;
+                                elapsed += POLL_INTERVAL_SEC;
                                 tuya_reconnect(d);
                                 char *resp = tuya_status(d);
                                 if (!resp) continue;
@@ -596,10 +620,25 @@ shutdown:
  * No timeout -- if the heater is slow, we wait.  SIGINT to abort.
  */
 
+/* the reset: the target under the water for one poll, then RESUME */
 static void
-wait_for_temp(tuya_device_t *d, int target_c_x10)
+unwind_windup(tuya_device_t *d, int water, int resume)
+{
+        int low = water - UNWIND_DROP;
+        if (low < 0) low = 0;
+        tprintf("  water %.1f C: target %.1f C for %d s, to clear the"
+            " cooker's windup\n", water / 10.0, low / 10.0, POLL_INTERVAL_SEC);
+        set_temp(d, low);
+        sleep(POLL_INTERVAL_SEC);
+        if (g_interrupted) return;
+        set_temp(d, resume);
+}
+
+static void
+wait_for_temp(tuya_device_t *d, int target_c_x10, bool unwind)
 {
         int first = 1;
+        time_t last_unwind = time(NULL);
         int last_set = -1;     /* not known: a ramp may have left a lead-limited one */
         /* Let device stabilise after power-on / set_temp before
            polling — avoids false E2 trigger on transitional 107. */
@@ -630,7 +669,21 @@ wait_for_temp(tuya_device_t *d, int target_c_x10)
                         if (g_interrupted) return;
                         continue;
                 }
-                if (abs(current - target_c_x10) <= DPS_TOLERANCE) {
+                if (unwind && current >= target_c_x10 - DPS_TOLERANCE) {
+                        unwind_windup(d, current, target_c_x10);
+                        vlog("reached %.1f C, unwound\n", current / 10.0);
+                        return;
+                }
+                if (unwind && time(NULL) - last_unwind >= UNWIND_EVERY
+                    && lead_limited(target_c_x10, current) < target_c_x10) {
+                        unwind_windup(d, current,
+                            lead_limited(target_c_x10, current));
+                        if (g_interrupted) return;
+                        last_unwind = time(NULL);
+                        last_set = -1;
+                        continue;
+                }
+                if (!unwind && abs(current - target_c_x10) <= DPS_TOLERANCE) {
                         if (last_set != target_c_x10)
                                 set_temp(d, target_c_x10);
                         vlog("reached %.1f C\n", current / 10.0);
@@ -788,7 +841,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                         vlog("phase %d: temp %.1f C\n",
                             pi + 1, ph->start / 10.0);
                         set_temp(d, ph->start);
-                        wait_for_temp(d, ph->start);
+                        wait_for_temp(d, ph->start, false);
                         tprintf("temp %.1f C\n", ph->start / 10.0);
                         continue;
                 }
@@ -876,7 +929,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                                 vlog("  device timer set to %d min\n", tm);
                                 tuya_free_string(tuya_set_value_int(d, DPS_TIMER, tm));   /* the reply is not needed */
                         }
-                        wait_for_temp(d, ph->start);
+                        wait_for_temp(d, ph->start, false);
                         {
                                 int cur = read_current_temp(d);
                                 tprintf("hold %.1f C for %d:%02d"
@@ -991,8 +1044,12 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                             ph->duration_secs / 60, ph->duration_secs % 60,
                             steps, step_d / 10.0);
 
-                        set_temp(d, lead_limited(ph->start,
-                            read_current_temp(d)));
+                        int prev_set = lead_limited(ph->start,
+                            read_current_temp(d));
+                        bool prev_lag = prev_set < ph->start; /* the target held down */
+                        set_temp(d, prev_set);
+                        bool heating = ph->end > ph->start;
+                        time_t last_unwind = time(NULL);
 
                         for (int i = 1; i <= steps; i++) {
                                 int target = ph->start
@@ -1012,6 +1069,20 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                                 int actual = read_current_temp(d);
                                 int set = lead_limited(target, actual);
                                 set_temp(d, set);
+                                /* the reset; the water is from before this
+                                   step's target, so "near" compares it with
+                                   the target that stood until now */
+                                if (heating && actual >= 0 && set < target
+                                    && ((prev_lag && prev_set - actual
+                                           <= DPS_TOLERANCE)
+                                        || time(NULL) - last_unwind
+                                           >= UNWIND_EVERY)) {
+                                        unwind_windup(d, actual, set);
+                                        if (g_interrupted) break;
+                                        last_unwind = time(NULL);
+                                }
+                                prev_set = set;
+                                prev_lag = set < target;
                                 if (actual >= 0) {
                                         vlog("target %.1f C,"
                                             " actual %.1f C%s\n",
@@ -1033,7 +1104,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                         /* Catch-up at phase boundary:
                            block until water reaches end temp before
                            transitioning to the next phase. */
-                        wait_for_temp(d, ph->end);
+                        wait_for_temp(d, ph->end, ph->end > ph->start);
                 }
 
                 /* Report overtime if the phase took significantly
@@ -1399,7 +1470,7 @@ main(int argc, char **argv)
                         }
                         set_temp(d, t);
                         tprintf("temp %.1f C\n", t / 10.0);
-                        if (i < argc) wait_for_temp(d, t);
+                        if (i < argc) wait_for_temp(d, t, false);
                         tuya_disconnect(d); tuya_destroy(d);
                         continue;
                 }

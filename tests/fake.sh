@@ -153,6 +153,9 @@ if [ "$slow" = slow ]; then
 	ck "  the target moved every 20 s (4 writes or more)" sh -c "[ \$(grep -c '^CONTROL 103=' '$log') -ge 4 ]"
 	ck "  never above the end" sh -c "! sed -n 's/^CONTROL 103=//p' '$log' | awk '\$1 > 250 { bad = 1 } END { exit !bad }'"
 	ck "  led by the water: a target under the schedule's 21.7 C at the first step" sh -c "sed -n 's/^CONTROL 103=//p' '$log' | sed -n 2p | awk '{ exit !(\$1 < 217) }'"
+	ck "  the windup reset: a target lowered, then raised again" sh -c "sed -n 's/^CONTROL 103=//p' '$log' | awk 'NR > 1 && \$1 < p { down = 1 } down && \$1 > p { up = 1 } { p = \$1 } END { exit !up }'"
+	ck "  says so" said "to clear the cooker's windup"
+	ck "  the last target is the end, 25.0 C" sh -c "[ \"\$(sed -n 's/^CONTROL 103=//p' '$log' | tail -n 1)\" = 250 ]"
 	stopfake
 
 	echo "E2, low water, in a hold (slow)"
