@@ -20,7 +20,12 @@ sousctl NEWS
   with the target at 0 C, under the water; found on the cooker
   2026-12-03).  The water's temperature is followed meanwhile.
 
-* The cooker is polled every 20 seconds, not 60.
+* The cooker is polled every 20 seconds, not 60, and a ramp moves its
+  target at every poll, not once a minute.
+
+* The windup lead is 1.0 C, not 2.0: a ramp the water cannot keep up
+  with sets the target at most 1.0 C above the water, and raises it as
+  the water rises.
 
 * Fixed, each with its test: a temperature is checked against the
   cooker's range, 0 to 96.0 C, and a time against its timer's, 1 second

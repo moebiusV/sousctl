@@ -122,7 +122,7 @@ static const int POLL_INTERVAL_SEC = 20;
      OVERSHOOT_GUARD  in a hold, water this far over the target turns the
                 heater off until it is back at the target (which very
                 likely also clears the cooker's accumulated integral). */
-/* LEAD_MAX (2.0 C) is in sousctl_util.h, with lead_limited */
+/* LEAD_MAX (1.0 C) is in sousctl_util.h, with lead_limited */
 static const int OVERSHOOT_GUARD   = 5;
 
 /* Fault recovery: probe backoff schedule in seconds, capped at last value.
@@ -777,8 +777,11 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
         (void)poweroff;
         for (int pi = 0; pi < nphases; pi++) {
                 struct phase *ph = &phases[pi];
-                int steps    = ph->duration_secs / 60;
-                int remainder = ph->duration_secs % 60;
+                /* a ramp moves its target once a poll (2026-12-03: every
+                   20 s, so that a target LEAD_MAX above the water is not
+                   reached long before the next step) */
+                int steps    = ph->duration_secs / POLL_INTERVAL_SEC;
+                int remainder = ph->duration_secs % POLL_INTERVAL_SEC;
                 time_t phase_start = time(NULL);
 
                 if (ph->is_temp) {
@@ -1001,8 +1004,9 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, bool poweroff)
                                 if (target < lo) target = lo;
                                 if (target > hi) target = hi;
 
-                                vlog("[%3d/%d min] ", i, steps);
-                                sleep(60);
+                                vlog("[%d:%02d] ", i * POLL_INTERVAL_SEC / 60,
+                                    i * POLL_INTERVAL_SEC % 60);
+                                sleep(POLL_INTERVAL_SEC);
                                 if (g_interrupted) break;
                                 tuya_reconnect(d);
                                 int actual = read_current_temp(d);

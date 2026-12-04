@@ -14,7 +14,7 @@
 #include <stddef.h>
 
 /* the target is never set more than this above the water (tenths of a degree C) */
-enum { LEAD_MAX = 20 };
+enum { LEAD_MAX = 10 };      /* 1.0 C, the author, 2026-12-03 (was 2.0) */
 
 /* The cooker's ranges, from its model (seatuya's db/inkbird_sousvide_cooker.device):
    dp 103, the target, 0 to 960 tenths of a degree C; dp 105, the timer, 0 to 5999

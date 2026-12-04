@@ -146,6 +146,15 @@ if [ "$slow" = slow ]; then
 	ck "  the cooker off" sh -c "sed -n 's/^CONTROL //p' '$log' | tail -n 1 | grep -q '101=false'"
 	stopfake
 
+	echo "a ramp the water lags (slow)"
+	fake -w 200 -r 3
+	sc ramp 20C 25C 1:00
+	ck "ramp 20C 25C 1:00: exit 0" exits 0
+	ck "  the target moved every 20 s (4 writes or more)" sh -c "[ \$(grep -c '^CONTROL 103=' '$log') -ge 4 ]"
+	ck "  never above the end" sh -c "! sed -n 's/^CONTROL 103=//p' '$log' | awk '\$1 > 250 { bad = 1 } END { exit !bad }'"
+	ck "  led by the water: a target under the schedule's 21.7 C at the first step" sh -c "sed -n 's/^CONTROL 103=//p' '$log' | sed -n 2p | awk '{ exit !(\$1 < 217) }'"
+	stopfake
+
 	echo "E2, low water, in a hold (slow)"
 	fake -e 2
 	sc hold 50C 0:05

@@ -196,7 +196,8 @@ main(void)
 	ck("dp 102 null: NULL", parse_dp102("{\"102\":null}", buf, sizeof buf) == NULL);
 
 	printf("the windup lead\n");
-	ck("far below: water + 2.0", lead_limited(500, 400) == 420);
+	ck("far below: water + 1.0", lead_limited(500, 400) == 410);
+	ck("just over the lead: water + 1.0", lead_limited(500, 489) == 499);
 	ck("close: the target", lead_limited(500, 490) == 500);
 	ck("above: the target", lead_limited(500, 520) == 500);
 	ck("water unknown: the target", lead_limited(500, -1) == 500);

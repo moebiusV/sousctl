@@ -19,7 +19,7 @@ devices it talks through, and was part of seatuya until December 2026.
 - Every target is read back from the cooker and sent again until it is
   confirmed; if it never is, sousctl raises an ALARM and powers off.
 - Guards against windup: the target never leads the water by more than
-  2.0 °C, and in a hold the heater is turned off while the water is
+  1.0 °C, and in a hold the heater is turned off while the water is
   0.5 °C over.
 - One sousctl per cooker, by a lock file; `peek` reads past it.
 - The cooker's faults (dp 107: E2 low water and the rest) are decoded,

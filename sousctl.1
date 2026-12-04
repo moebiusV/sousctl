@@ -117,7 +117,7 @@ alone leaves the cooker heating; the other commands' implicit power-off
 does not apply to it.
 .TP
 \fBramp\fR \fISTART\fR \fIEND\fR \fITIME\fR
-Linear temperature ramp.  The target is adjusted once per minute
+Linear temperature ramp.  The target is adjusted every 20 seconds
 from
 .I START
 to
@@ -246,7 +246,7 @@ A big load cannot follow a ramp: the cooker then heats flat out far below its
 target, its controller's error piles up, and when the water arrives it keeps
 heating, even after the target is lowered, until it has overshot by several
 degrees.  Two guards stop this.  The target sent to the cooker is never more
-than 2.0\ \(deC above the water, in a ramp and while waiting for a
+than 1.0\ \(deC above the water, in a ramp and while waiting for a
 .BR temp ,
 .B hold
 or the end of a ramp to be reached; the ramp then runs as fast as the load
