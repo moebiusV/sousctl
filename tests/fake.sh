@@ -121,6 +121,17 @@ ck "  confirmed" grep -q 'power off — confirmed' "$t/int.out"
 ck "  exit status 143 (128 + SIGTERM)" [ $intexit -eq 143 ]
 stopfake
 
+echo "^C, and the cooker drops the first two offs"
+fake -o 2
+"$prog" -c "$conf" hold 50C 1:00 > "$t/int2.out" 2>&1 &
+holdpid=$!
+sleep 8
+kill -TERM $holdpid
+wait $holdpid
+ck "SIGTERM: off is sent again until the cooker takes it" sh -c "[ \$(grep -c '101=false' '$log') -ge 3 ]"
+ck "  confirmed" grep -q 'power off — confirmed' "$t/int2.out"
+stopfake
+
 echo "^C while the cooker is gone"
 fake -r 1
 "$prog" -c "$conf" temp 50C hold 50C 1:00 > "$t/gone.out" 2>&1 &

@@ -4,7 +4,7 @@
  * told another port), with the cooker's data points and a little of its
  * behaviour.
  *
- *     fakecooker -k KEY -l LOG [-w WATER] [-r RATE] [-d DROPS] [-e N] [-t SECS]
+ *     fakecooker -k KEY -l LOG [-w WATER] [-r RATE] [-d DROPS] [-o OFFS] [-e N] [-t SECS]
  *
  *   -k KEY    the local key (16 bytes), as in the test's seatuya.conf
  *   -l LOG    every request, a line each: "QUERY", "CONTROL 103=500", ...
@@ -15,6 +15,8 @@
  *             default): it is at the target at once
  *   -d DROPS  the first DROPS writes of the target (dp 103) are ignored,
  *             as a busy cooker drops them; -1: all of them
+ *   -o OFFS   the first OFFS writes of power off (dp 101 false) are
+ *             ignored, the same way
  *   -e N      after N status queries with the cooker on, E2 (low water),
  *             once: bit 1 of dp 107 set, and the cooker turns itself off,
  *             as the real one does; turning it on clears it
@@ -71,7 +73,7 @@ static struct {
 
 static uint8_t key[16];
 static FILE *logf;
-static int rate, drops, e2_after = -1, queries_on;
+static int rate, drops, offdrops, e2_after = -1, queries_on;
 
 static uint32_t
 crc32(const uint8_t *p, size_t n)
@@ -188,7 +190,11 @@ apply(const char *json)
 		if (sscanf(p, " \"%d\" : %31[^,}]", &dp, val) != 2)
 			break;
 		fprintf(logf, " %d=%s", dp, val);
-		if (dp == 101) {
+		if (dp == 101 && strcmp(val, "true") != 0 && offdrops != 0) {
+			fprintf(logf, "(dropped)");
+			if (offdrops > 0)
+				offdrops--;
+		} else if (dp == 101) {
 			st.power = strcmp(val, "true") == 0;
 			if (st.power)
 				st.fault &= ~2;                 /* on, in water: E2 clears */
@@ -296,19 +302,20 @@ main(int argc, char **argv)
 	int ch, secs = 120, one = 1;
 	struct sockaddr_in a;
 
-	while ((ch = getopt(argc, argv, "k:l:w:r:d:e:t:")) != -1)
+	while ((ch = getopt(argc, argv, "k:l:w:r:d:o:e:t:")) != -1)
 		switch (ch) {
 		case 'k': keytext = optarg; break;
 		case 'l': logpath = optarg; break;
 		case 'w': st.water = atoi(optarg); break;
 		case 'r': rate = atoi(optarg); break;
 		case 'd': drops = atoi(optarg); break;
+		case 'o': offdrops = atoi(optarg); break;
 		case 'e': e2_after = atoi(optarg); break;
 		case 't': secs = atoi(optarg); break;
 		default: return 2;
 		}
 	if (!keytext || strlen(keytext) != 16 || !logpath) {
-		fprintf(stderr, "usage: fakecooker -k KEY -l LOG [-w WATER] [-r RATE] [-d DROPS] [-e N] [-t SECS]\n");
+		fprintf(stderr, "usage: fakecooker -k KEY -l LOG [-w WATER] [-r RATE] [-d DROPS] [-o OFFS] [-e N] [-t SECS]\n");
 		return 2;
 	}
 	memcpy(key, keytext, 16);

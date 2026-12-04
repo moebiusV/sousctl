@@ -49,6 +49,11 @@ sousctl NEWS
 * An interrupted chain exits with 128 plus the signal (130 for ^C,
   143 for SIGTERM, 129 for SIGHUP), not 0.
 
+* Fixed, each with its test: after ^C or SIGTERM, a power off the
+  cooker did not take was not sent again; sousctl gave up at once and
+  left it heating ("ALARM: could not confirm power off").  It now tries
+  as it does at the end of a chain.
+
 * Fixed, each with its test: ^C or SIGTERM while sousctl waited for
   the water and the cooker could not be reached went unheard (the
   wait retried for ever; a second ^C was the only way out).

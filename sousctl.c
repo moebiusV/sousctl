@@ -209,7 +209,8 @@ verified_off(tuya_device_t *d)
                                 return 0;
                         }
                 }
-                if (g_interrupted) break;
+                /* no giving up on ^C: that is when the off matters most
+                   (a second ^C still exits at once) */
                 sleep(1 << i);
         }
         tprintf("ALARM: could not confirm power off"
