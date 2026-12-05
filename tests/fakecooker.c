@@ -104,7 +104,7 @@ get32(const uint8_t *p)
 
 /* AES-128-ECB with PKCS#7 padding; the length written */
 static size_t
-encrypt(const char *text, uint8_t *out)
+frame_encrypt(const char *text, uint8_t *out)
 {
 	struct AES_ctx ctx;
 	size_t n = strlen(text), pad = 16 - n % 16;
@@ -118,7 +118,7 @@ encrypt(const char *text, uint8_t *out)
 
 /* the plain text, NUL-terminated, or NULL */
 static char *
-decrypt(const uint8_t *in, size_t n)
+frame_decrypt(const uint8_t *in, size_t n)
 {
 	struct AES_ctx ctx;
 	if (n == 0 || n % 16)
@@ -168,7 +168,7 @@ send_frame(int fd, uint32_t seq, int cmd, const char *json, int version_header)
 		memcpy(f + p, "3.3", 3);
 		p += 15;
 	}
-	p += encrypt(json, f + p);
+	p += frame_encrypt(json, f + p);
 	put32(f + 12, (uint32_t)(p + 8 - 16));
 	put32(f + p, crc32(f, p));
 	put32(f + p + 4, 0x0000aa55);
@@ -267,7 +267,7 @@ serve(struct client *c)
 			size_t off = 16;
 			if (cmd != CMD_DP_QUERY && cmd != CMD_UPDATEDPS && memcmp(buf + off, "3.3", 3) == 0)
 				off += 15;
-			char *json = decrypt(buf + off, total - 8 - off);
+			char *json = frame_decrypt(buf + off, total - 8 - off);
 			char dps[512], reply[640];
 			if (cmd == CMD_CONTROL && json) {
 				apply(json);
