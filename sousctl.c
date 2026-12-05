@@ -463,6 +463,33 @@ set_temp(tuya_device_t *d, int target_c_x10)
 
 
 
+/* A cooker that stops answering is given COOKER_GONE_SEC (5 minutes);
+   then sousctl raises the alarm, tries to power it off, and exits 1, rather
+   than wait for water it can no longer read (it did, for ever, until
+   2026-12-03).  Every regular read in a loop goes through poll_status. */
+static const int COOKER_GONE_SEC = 300;
+static time_t g_last_answer;
+
+static char *
+poll_status(tuya_device_t *d)
+{
+        time_t now = time(NULL);
+        char *resp = tuya_status(d);
+        if (resp || !g_last_answer) {
+                g_last_answer = now;
+                return resp;
+        }
+        if (now - g_last_answer >= COOKER_GONE_SEC && !g_interrupted) {
+                int m = (int)(now - g_last_answer);
+                tprintf("ALARM: the cooker has not answered for %d:%02d"
+                    " — powering off\n", m / 60, m % 60);
+                verified_off(d);
+                print_elapsed();
+                exit(1);
+        }
+        return NULL;
+}
+
 /*
  * Read current water temperature (DP 104) from the device.
  * Returns Celsius * 10 on success, or -1 on error.
@@ -470,7 +497,7 @@ set_temp(tuya_device_t *d, int target_c_x10)
 static int
 read_current_temp(tuya_device_t *d)
 {
-        char *resp = tuya_status(d);
+        char *resp = poll_status(d);
         if (!resp) return -1;
         int val = parse_dp104(resp);
         tuya_free_string(resp);
@@ -505,7 +532,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
 
         /* Read fault code to classify */
         {
-                char *resp = tuya_status(d);
+                char *resp = poll_status(d);
                 if (resp) {
                         const char *p = strstr(resp, "\"107\"");
                         if (p) {
@@ -545,7 +572,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                                 if (g_interrupted) goto shutdown;
                                 elapsed += POLL_INTERVAL_SEC;
                                 tuya_reconnect(d);
-                                char *resp = tuya_status(d);
+                                char *resp = poll_status(d);
                                 if (!resp) continue;
                                 int cur = parse_dp104(resp);
                                 tuya_free_string(resp);
@@ -571,7 +598,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                 for (int w = 0; w < PROBE_WINDOW_SEC; w += 2) {
                         snooze(2);
                         if (g_interrupted) goto shutdown;
-                        char *resp = tuya_status(d);
+                        char *resp = poll_status(d);
                         if (!resp) continue;
                         int  f107 = 0;
                         char stat[32] = {0};
@@ -658,7 +685,7 @@ wait_for_temp(tuya_device_t *d, int target_c_x10, bool unwind)
                    cannot be reached, or an E2 recovery, must not hold ^C */
                 if (g_interrupted) return;
                 tuya_reconnect(d);
-                char *resp = tuya_status(d);
+                char *resp = poll_status(d);
                 if (!resp) {
                         vlog("error reading status, retrying...\n");
                         snooze(POLL_INTERVAL_SEC);
@@ -889,7 +916,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                 if (g_interrupted) break;
                                 el += chunk;
                                 tuya_reconnect(d);
-                                char *resp = tuya_status(d);
+                                char *resp = poll_status(d);
                                 if (!resp) continue;
                                 int actual = parse_dp104(resp);
                                 int dp107  = parse_dp107(resp);
@@ -969,7 +996,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                 hold_elapsed += chunk;
 
                                 tuya_reconnect(d);
-                                char *resp = tuya_status(d);
+                                char *resp = poll_status(d);
                                 if (!resp) continue;
                                 int actual = parse_dp104(resp);
                                 int dp107  = parse_dp107(resp);

@@ -181,6 +181,21 @@ if [ "$slow" = slow ]; then
 	ck "  the cooker off" sh -c "sed -n 's/^CONTROL //p' '$log' | tail -n 1 | grep -q '101=false'"
 	stopfake
 
+	echo "the cooker vanishes during a wait (slow)"
+	fake -r 1
+	"$prog" -c "$conf" hold 50C 3:00 > "$t/vanish.out" 2>&1 &
+	vpid=$!
+	sleep 6
+	stopfake                        # gone for good
+	i=0
+	while kill -0 $vpid 2>/dev/null && [ $i -lt 420 ]; do sleep 1; i=$((i + 1)); done
+	ck "sousctl gives up within 7 minutes" sh -c "! kill -0 $vpid 2>/dev/null"
+	kill -KILL $vpid 2>/dev/null
+	wait $vpid 2>/dev/null
+	vexit=$?
+	ck "  exit 1" [ $vexit -eq 1 ]
+	ck "  ALARM: not answered" grep -q 'has not answered for' "$t/vanish.out"
+
 	echo "a ramp the water lags (slow)"
 	fake -w 200 -r 3
 	sc ramp 20C 25C 1:00
