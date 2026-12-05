@@ -1,0 +1,104 @@
+# ci.yml -- sousctl's build and tests on every push and pull request, over
+# seatuya built from its main branch: glibc, dynamically linked; musl, as
+# a static PIE; OpenBSD, built and run; and the tests again under ASan
+# and UBSan.  The slow cases (minutes each) run once a week and by hand.
+# None of it touches a real cooker: the tests talk to tests/fakecooker.
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  glibc:
+    name: glibc (Ubuntu), make check, check-asan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: moebiusV/seatuya
+          path: seatuya-src
+      - name: tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y autoconf automake libtool pkg-config
+      - name: seatuya
+        run: |
+          cd seatuya-src
+          autoreconf -fi
+          ./configure --prefix="$RUNNER_TEMP/seatuya"
+          make -j"$(nproc)" && make install
+      - name: configure
+        run: ./configure --with-seatuya="$RUNNER_TEMP/seatuya"
+      - name: make
+        run: make
+      - name: make check
+        run: make check
+      - name: make check-asan
+        run: make check-asan
+      - name: make check-slow
+        if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+        run: make check-slow
+      - name: logs
+        if: failure()
+        run: tail -n 40 test_*.log || true
+
+  musl:
+    name: musl (Alpine), static PIE
+    runs-on: ubuntu-latest
+    container: alpine:latest
+    steps:
+      - name: tools
+        run: apk add --no-cache build-base autoconf automake libtool pkgconf linux-headers git file
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: moebiusV/seatuya
+          path: seatuya-src
+      - name: seatuya, static
+        run: |
+          cd seatuya-src
+          autoreconf -fi
+          ./configure --prefix=/opt/seatuya --disable-shared --enable-static CFLAGS="-O2 -fPIE"
+          make -j"$(nproc)" && make install
+      - name: configure
+        run: ./configure --with-seatuya=/opt/seatuya CFLAGS="-O2 -fPIE" LDFLAGS="-static-pie"
+      - name: make
+        run: make
+      - name: static PIE
+        run: |
+          file sousctl
+          file sousctl | grep -q 'static-pie linked'
+      - name: make check
+        run: make check
+      - name: logs
+        if: failure()
+        run: tail -n 40 test_*.log || true
+
+  openbsd:
+    name: OpenBSD, built and run
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: moebiusV/seatuya
+          path: seatuya-src
+      - uses: vmactions/openbsd-vm@v1
+        with:
+          usesh: true
+          prepare: pkg_add -I autoconf%2.72 automake%1.16 libtool gmake
+          run: |
+            export AUTOCONF_VERSION=2.72 AUTOMAKE_VERSION=1.16
+            top=$PWD
+            (cd seatuya-src && autoreconf -fi && ./configure --prefix="$top/stage" MAKE=gmake && gmake -j2 && gmake install)
+            ./configure --with-seatuya="$top/stage"
+            make
+            make check || { tail -n 40 test_*.log; exit 1; }
