@@ -11,3 +11,5 @@
 /fakecooker
 /test_fake.d/
 /san/
+/sousctl-asan
+/test_util-asan
