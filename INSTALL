@@ -2,7 +2,8 @@ Installing sousctl
 ==================
 
 sousctl talks to the cooker through the seatuya library, which must be
-installed first (https://github.com/moebiusV/seatuya; its INSTALL).
+installed first (https://github.com/moebiusV/seatuya; its INSTALL): seatuya
+0.2.0 or later, whose library is libseatuya.so.2.
 
     ./configure && make && make check && make install
 

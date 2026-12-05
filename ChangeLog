@@ -1,6 +1,19 @@
 sousctl ChangeLog.  One entry a commit, newest first; the entries before
 2026-12-03 are its commits in seatuya, kept when it left.
 
+2026-12-04  David Walther
+
+	* sousctl: seatuya's single API (seatuya 0.2.0): tuya_open,
+	tuya_refresh with tuya_status_json, tuya_set_bool, tuya_set_int,
+	tuya_reconnect only when the line is down (ensure_connected), tuya_free;
+	the answers are the handle's, nothing freed by hand
+	* configure: looks for tuya_open
+	* tests/lsan.supp: removed; check-asan is clean with no leak suppressed,
+	tuyapp's being gone from seatuya
+	* sousctl: a cooker that stops answering in a wait: ALARM after
+	COOKER_GONE_SEC (300 s), verified off, exit 1; tests/fake.sh: the
+	cooker vanishes during a wait (slow)
+
 2026-12-03  David Walther
 
 	* GNU packaging (configure --with-seatuya, make check, install, dist),

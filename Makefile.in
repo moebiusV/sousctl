@@ -50,13 +50,13 @@ check-slow:
 	$(MAKE) check SLOW=slow
 
 # the tests on a build with AddressSanitizer (leaks included) and UBSan; a report
-# makes its case fail.  tests/lsan.supp names the one leak that is seatuya's (tuyapp's).
+# makes its case fail.  No leak is suppressed: seatuya's C core frees what it takes.
 SAN = -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
 check-asan: fakecooker
 	mkdir -p san
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SAN) -o san/sousctl sousctl.c sousctl_util.c $(LDFLAGS) $(LIBS)
 	$(CC) $(CPPFLAGS) $(CFLAGS) $(SAN) -o san/test_util tests/test_util.c sousctl_util.c -lm
-	@export ASAN_OPTIONS=detect_leaks=1 LSAN_OPTIONS=suppressions=$$PWD/tests/lsan.supp \
+	@export ASAN_OPTIONS=detect_leaks=1 \
 	    UBSAN_OPTIONS=halt_on_error=1; failed=0; \
 	if san/test_util > test_util-asan.log 2>&1; \
 	then echo "PASS: test_util, sanitized ($$(tail -n 1 test_util-asan.log))"; \

@@ -1,4 +1,0 @@
-# tuyapp (under seatuya v1) never frees the buffer it decrypts each reply into:
-# deps/tuyapp/src/tuyaAPI33.cpp, DecodeTuyaMessage, "new unsigned char[]".
-# A leak of the library, reported to seatuya; not sousctl's.
-leak:DecodeTuyaMessage

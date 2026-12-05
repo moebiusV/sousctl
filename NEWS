@@ -2,6 +2,15 @@ sousctl NEWS
 
 0.9.0 (not yet released)
 
+* sousctl uses seatuya's single API (seatuya 0.2.0, libseatuya.so.2):
+  tuya_open, tuya_refresh and tuya_status_json, tuya_set_bool and
+  tuya_set_int, tuya_reconnect when the line is down, tuya_free.  The
+  cooker's answers are read from the handle and nothing is freed by hand
+  (the 26 tuya_free_string calls are gone).  What it does is unchanged.
+
+* A cooker that stops answering in a wait raises the alarm after five
+  minutes, makes sure it is off where it can, and exits 1.
+
 * sousctl leaves seatuya for a package of its own, with the 30 commits of
   its history (its LAN address and MAC in old comments masked).  It
   behaves as seatuya's sousctl of 2026-12-03 did.

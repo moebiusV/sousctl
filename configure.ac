@@ -34,7 +34,7 @@ AS_CASE([$seatuya_dir],
   [/usr], [],
   [LDFLAGS="$LDFLAGS -L$seatuya_dir/lib -Wl,-rpath,$seatuya_dir/lib"])
 AC_CHECK_HEADER([seatuya.h], [], [AC_MSG_ERROR([seatuya.h in $seatuya_dir does not compile])])
-AC_SEARCH_LIBS([tuya_create], [seatuya], [],
+AC_SEARCH_LIBS([tuya_open], [seatuya], [],
   [AC_MSG_ERROR([libseatuya not found in $seatuya_dir/lib])])
 AC_SEARCH_LIBS([round], [m])
 

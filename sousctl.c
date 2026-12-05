@@ -184,6 +184,35 @@ snooze(int secs)
                 sleep((unsigned)secs);
 }
 
+/*
+ * The cooker's answer to a round trip RC: the JSON it sent, which belongs
+ * to the handle and stays good until the next call on D (seatuya.h), or
+ * NULL when RC is not TUYA_OK.
+ */
+static const char *
+answer(tuya_device_t *d, int rc)
+{
+        if (rc != TUYA_OK) return NULL;
+        const char *j = tuya_status_json(d);
+        return j ? j : "";
+}
+
+/* ask the cooker for its data points: its answer, or NULL */
+static const char *
+query(tuya_device_t *d)
+{
+        return answer(d, tuya_refresh(d));
+}
+
+/* connected again if the cooker dropped the line (it drops idle ones);
+   a line that is up is left as it is */
+static void
+ensure_connected(tuya_device_t *d)
+{
+        if (tuya_fd(d) < 0)
+                (void)tuya_reconnect(d);
+}
+
 static void
 print_elapsed(void)
 {
@@ -202,16 +231,14 @@ static int
 verified_off(tuya_device_t *d)
 {
         for (int i = 0; i < 6; i++) {
-                tuya_reconnect(d);
-                char *r = tuya_turn_off(d, DPS_POWER);
-                if (r) tuya_free_string(r);
+                ensure_connected(d);
+                (void)tuya_set_bool(d, DPS_POWER, 0);
                 snooze(1);
-                tuya_reconnect(d);
-                char *s = tuya_status(d);
+                ensure_connected(d);
+                const char *s = query(d);
                 if (s) {
                         const char *p = strstr(s, "\"101\"");
                         bool off = p && strstr(p, "false");
-                        tuya_free_string(s);
                         if (off) {
                                 tprintf("power off — confirmed\n");
                                 return 0;
@@ -419,24 +446,21 @@ set_temp(tuya_device_t *d, int target_c_x10)
                         vlog("  target not taken (device has %.1f C),"
                             " retry %d\n", got / 10.0, attempt);
                         snooze(1u << (attempt - 1));
-                        tuya_reconnect(d);
+                        ensure_connected(d);
                 }
-                char *resp = tuya_set_value_int(d, DPS_TARGET_TEMP,
-                    target_c_x10);
+                const char *resp = answer(d, tuya_set_int(d, DPS_TARGET_TEMP,
+                    target_c_x10));
                 if (resp) {
                         if (verbose) tprintf("  %s\n", resp);
-                        tuya_free_string(resp);
                 }
                 /* read back; the device may report a moment late */
                 for (int look = 0; look < 2; look++) {
                         if (look > 0)
                                 snooze(1);
-                        char *s = tuya_status(d);
+                        const char *s = query(d);
                         int v;
                         if (s && parse_dp_int(s, "103", &v) == 0)
                                 got = v;
-                        if (s)
-                                tuya_free_string(s);
                         if (got == target_c_x10) {
                                 vlog("target %.1f C / %.1f F — confirmed\n",
                                     c, c_to_f(c));
@@ -470,11 +494,11 @@ set_temp(tuya_device_t *d, int target_c_x10)
 static const int COOKER_GONE_SEC = 300;
 static time_t g_last_answer;
 
-static char *
+static const char *
 poll_status(tuya_device_t *d)
 {
         time_t now = time(NULL);
-        char *resp = tuya_status(d);
+        const char *resp = query(d);
         if (resp || !g_last_answer) {
                 g_last_answer = now;
                 return resp;
@@ -497,10 +521,9 @@ poll_status(tuya_device_t *d)
 static int
 read_current_temp(tuya_device_t *d)
 {
-        char *resp = poll_status(d);
+        const char *resp = poll_status(d);
         if (!resp) return -1;
         int val = parse_dp104(resp);
-        tuya_free_string(resp);
         return val;
 }
 
@@ -532,7 +555,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
 
         /* Read fault code to classify */
         {
-                char *resp = poll_status(d);
+                const char *resp = poll_status(d);
                 if (resp) {
                         const char *p = strstr(resp, "\"107\"");
                         if (p) {
@@ -542,7 +565,6 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                         /* Snapshot current temp for heuristic */
                         int cur = parse_dp104(resp);
                         if (cur >= 0) pre_fault_temp = cur;
-                        tuya_free_string(resp);
                 }
         }
 
@@ -558,7 +580,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
         }
 
         /* Turn off to silence beeping */
-        tuya_free_string(tuya_turn_off(d, DPS_POWER));   /* the reply is not needed */
+        (void)tuya_set_bool(d, DPS_POWER, 0);   /* the reply is not needed */
 
         while (probe_count < max_probes) {
                 int delay = (backoff_idx < nlevels)
@@ -571,11 +593,10 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                                 snooze(POLL_INTERVAL_SEC);
                                 if (g_interrupted) goto shutdown;
                                 elapsed += POLL_INTERVAL_SEC;
-                                tuya_reconnect(d);
-                                char *resp = poll_status(d);
+                                ensure_connected(d);
+                                const char *resp = poll_status(d);
                                 if (!resp) continue;
                                 int cur = parse_dp104(resp);
-                                tuya_free_string(resp);
                                 if (cur >= 0
                                     && (pre_fault_temp - cur)
                                         <= REIMMERSE_DELTA) {
@@ -590,15 +611,15 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                 /* Probe */
                 probe_count++;
                 vlog("probe %d/%d: restarting\n", probe_count, max_probes);
-                tuya_reconnect(d);
-                tuya_free_string(tuya_turn_on(d, DPS_POWER));   /* the reply is not needed */
+                ensure_connected(d);
+                (void)tuya_set_bool(d, DPS_POWER, 1);   /* the reply is not needed */
 
                 /* Observe for PROBE_WINDOW_SEC */
                 bool stuck = true;
                 for (int w = 0; w < PROBE_WINDOW_SEC; w += 2) {
                         snooze(2);
                         if (g_interrupted) goto shutdown;
-                        char *resp = poll_status(d);
+                        const char *resp = poll_status(d);
                         if (!resp) continue;
                         int  f107 = 0;
                         char stat[32] = {0};
@@ -608,7 +629,6 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                                     if(p)f107=(int)strtol(p+1,NULL,10);}
                         }
                         parse_dp102(resp, stat, sizeof(stat));
-                        tuya_free_string(resp);
                         /* ISV-300W: after recovery, 107=1 (not 0) is
                    the normal running state.  Check that the
                    E2/dry-run bit cleared and device is on. */
@@ -616,7 +636,7 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                                 tprintf("  re-faulted after %d s"
                                     " (107=0x%02x, st=%s)\n",
                                     w + 2, f107, stat);
-                                tuya_free_string(tuya_turn_off(d, DPS_POWER));   /* the reply is not needed */
+                                (void)tuya_set_bool(d, DPS_POWER, 0);   /* the reply is not needed */
                                 stuck = false;
                                 break;
                         }
@@ -684,8 +704,8 @@ wait_for_temp(tuya_device_t *d, int target_c_x10, bool unwind)
                 /* every way round the loop passes here: a cooker that
                    cannot be reached, or an E2 recovery, must not hold ^C */
                 if (g_interrupted) return;
-                tuya_reconnect(d);
-                char *resp = poll_status(d);
+                ensure_connected(d);
+                const char *resp = poll_status(d);
                 if (!resp) {
                         vlog("error reading status, retrying...\n");
                         snooze(POLL_INTERVAL_SEC);
@@ -695,7 +715,6 @@ wait_for_temp(tuya_device_t *d, int target_c_x10, bool unwind)
                 int dp107   = parse_dp107(resp);
                 char status[32];
                 parse_dp102(resp, status, sizeof(status));
-                tuya_free_string(resp);
 
                 if ((dp107 & FAULT_E2_MASK) != 0) {
                         recover_from_fault(d, target_c_x10);
@@ -760,7 +779,7 @@ wait_for_temp(tuya_device_t *d, int target_c_x10, bool unwind)
 static void
 cmd_status(tuya_device_t *d)
 {
-        char *resp = tuya_status(d);
+        const char *resp = query(d);
         if (!resp) {
                 fprintf(stderr, "error: no response from device\n");
                 return;
@@ -768,7 +787,7 @@ cmd_status(tuya_device_t *d)
         tprintf("ISV-300W status:\n  %s\n\n", resp);
 
         const char *dps = strstr(resp, "\"dps\"");
-        if (!dps) { tuya_free_string(resp); return; }
+        if (!dps) return;
 
         int power = 0, target = 0, current = 0, timer = 0, remain = 0;
         int fault = 0, unit = 0, recipe = 0, cal = 0;
@@ -822,13 +841,12 @@ cmd_status(tuya_device_t *d)
           tprintf("  Fault:          %s\n", fb); }
         tprintf("  Recipe:         %d\n", recipe);
         tprintf("  Calibration:    %.1f C\n", cal / 10.0);
-        tuya_free_string(resp);
 }
 
 static void
 cmd_read(tuya_device_t *d)
 {
-        char *resp = tuya_status(d);
+        const char *resp = query(d);
         if (!resp) {
                 fprintf(stderr, "error: no response from device\n");
                 return;
@@ -842,7 +860,6 @@ cmd_read(tuya_device_t *d)
                 tprintf("read — FAILED.\n");
                 tprintf("  %s\n", resp);
         }
-        tuya_free_string(resp);
 }
 
 /* ------------------------------------------------------------------ */
@@ -895,7 +912,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                         {       /* the cooker's own timer, as for a hold */
                                 int tm = ph->duration_secs / 60;
                                 if (tm < 1) tm = 1;
-                                tuya_free_string(tuya_set_value_int(d, DPS_TIMER, tm));
+                                (void)tuya_set_int(d, DPS_TIMER, tm);
                         }
                         first = read_current_temp(d);
                         if (first >= 0)
@@ -915,12 +932,11 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                 snooze(chunk);
                                 if (g_interrupted) break;
                                 el += chunk;
-                                tuya_reconnect(d);
-                                char *resp = poll_status(d);
+                                ensure_connected(d);
+                                const char *resp = poll_status(d);
                                 if (!resp) continue;
                                 int actual = parse_dp104(resp);
                                 int dp107  = parse_dp107(resp);
-                                tuya_free_string(resp);
                                 if ((dp107 & FAULT_E2_MASK) != 0) {
                                         recover_from_fault(d, CIRCULATE_TARGET);
                                         continue;
@@ -968,7 +984,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                 int tm = ph->duration_secs / 60;
                                 if (tm < 1) tm = 1;
                                 vlog("  device timer set to %d min\n", tm);
-                                tuya_free_string(tuya_set_value_int(d, DPS_TIMER, tm));   /* the reply is not needed */
+                                (void)tuya_set_int(d, DPS_TIMER, tm);   /* the reply is not needed */
                         }
                         wait_for_temp(d, ph->start, false);
                         {
@@ -995,14 +1011,13 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                 if (g_interrupted) break;
                                 hold_elapsed += chunk;
 
-                                tuya_reconnect(d);
-                                char *resp = poll_status(d);
+                                ensure_connected(d);
+                                const char *resp = poll_status(d);
                                 if (!resp) continue;
                                 int actual = parse_dp104(resp);
                                 int dp107  = parse_dp107(resp);
                                 char status[32];
                                 parse_dp102(resp, status, sizeof(status));
-                                tuya_free_string(resp);
 
                                 if ((dp107 & FAULT_E2_MASK) != 0) {
                                         recover_from_fault(d, ph->start);
@@ -1021,8 +1036,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                             " target: heater off until it"
                                             " falls back\n", actual / 10.0,
                                             (actual - ph->start) / 10.0);
-                                        char *r = tuya_turn_off(d, DPS_POWER);
-                                        if (r) tuya_free_string(r);
+                                        (void)tuya_set_bool(d, DPS_POWER, 0);
                                         guard_off = 1;
                                         continue;
                                 }
@@ -1034,12 +1048,10 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                         if (left < 1) left = 1;
                                         tprintf("  back to %.1f C: heater"
                                             " on\n", actual / 10.0);
-                                        char *r = tuya_turn_on(d, DPS_POWER);
-                                        if (r) tuya_free_string(r);
+                                        (void)tuya_set_bool(d, DPS_POWER, 1);
                                         set_temp(d, ph->start);
-                                        r = tuya_set_value_int(d, DPS_TIMER,
+                                        (void)tuya_set_int(d, DPS_TIMER,
                                             left);
-                                        if (r) tuya_free_string(r);
                                         guard_off = 0;
                                         continue;
                                 }
@@ -1070,8 +1082,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                            switched off; at the end of the chain it is
                            switched off anyway */
                         if (guard_off && !g_interrupted) {
-                                char *r = tuya_turn_on(d, DPS_POWER);
-                                if (r) tuya_free_string(r);
+                                (void)tuya_set_bool(d, DPS_POWER, 1);
                         }
                 } else {
                         vlog("phase %d: ramp %.1f -> %.1f C over %d:%02d"
@@ -1106,7 +1117,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                     i * POLL_INTERVAL_SEC % 60);
                                 snooze(POLL_INTERVAL_SEC);
                                 if (g_interrupted) break;
-                                tuya_reconnect(d);
+                                ensure_connected(d);
                                 int actual = read_current_temp(d);
                                 int set = lead_limited(target, actual);
                                 set_temp(d, set);
@@ -1562,9 +1573,9 @@ main(int argc, char **argv)
         if (lock && take_lock(cfg.device_id, quiet) < 0) {
                 free(phases); return 1;
         }
-        tuya_device_t *d = tuya_create(cfg.device_id,
-            cfg.ip, cfg.local_key, cfg.version);
-        if (!d) {
+        tuya_device_t *d = NULL;
+        if (tuya_open(&d, cfg.device_id,
+            cfg.ip, cfg.local_key, cfg.version) != TUYA_OK) {
                 fprintf(stderr, "error: connect to %s failed\n", cfg.ip);
                 free(phases); return 1;
         }
@@ -1575,7 +1586,7 @@ main(int argc, char **argv)
         for (int k = 0; k < nphases && !g_interrupted; k++) {
                 struct phase *ph = &phases[k];
                 if (k > 0)
-                        tuya_reconnect(d);   /* the cooker drops idle connections */
+                        ensure_connected(d);   /* the cooker drops idle connections */
 
                 if (ph->is_peek || ph->is_status) {
                         cmd_status(d);
@@ -1596,24 +1607,22 @@ main(int argc, char **argv)
                         /* circulating must never heat: the target goes
                            under the water before the power comes on */
                         if (ph->is_circulate)
-                                tuya_free_string(tuya_set_value_int(d,
-                                    DPS_TARGET_TEMP, CIRCULATE_TARGET));
-                        char *s = tuya_turn_on(d, DPS_POWER);
+                                (void)tuya_set_int(d,
+                                    DPS_TARGET_TEMP, CIRCULATE_TARGET);
+                        const char *s = answer(d, tuya_set_bool(d, DPS_POWER, 1));
                         if (s) {
                                 if (verbose) tprintf("  %s\n", s);
-                                tuya_free_string(s);
                         }
                         powered = true;
                         if (sched) {
                                 bool on = false;
                                 snooze(2);
-                                s = tuya_status(d);
+                                s = query(d);
                                 if (s) {
                                         const char *q = strstr(s, "\"101\"");
                                         if (q && (q = strchr(q, ':')))
                                                 on = strncmp(q + 1, "true", 4) == 0;
                                         if (verbose) tprintf("  %s\n", s);
-                                        tuya_free_string(s);
                                 }
                                 tprintf("power %s\n",
                                     on ? "on" : "OFF — check device");
@@ -1642,7 +1651,7 @@ main(int argc, char **argv)
                 tprintf("\ndone.\n");
         print_elapsed();
         tuya_disconnect(d);
-        tuya_destroy(d);
+        tuya_free(d);
         free(phases);
         /* interrupted: 128 + the signal, as a shell reports it */
         return g_signal ? 128 + g_signal : r;
