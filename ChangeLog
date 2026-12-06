@@ -1,6 +1,14 @@
 sousctl ChangeLog.  One entry a commit, newest first; the entries before
 2026-12-03 are its commits in seatuya, kept when it left.
 
+2026-12-06  David Walther
+
+	* sousctl.c: seatuya 0.2.0's int status codes (POLICIES 3.3):
+	tuya_status_json, tuya_conf_load, tuya_conf_error and tuya_conf_get
+	return a code and give the string or handle through an out argument;
+	the output is always a string, "" when there is none.  Checked against
+	the staged library (make check) and with a read-only peek at the cooker
+
 2026-12-04  David Walther
 
 	* sousctl: seatuya's single API (seatuya 0.2.0): tuya_open,

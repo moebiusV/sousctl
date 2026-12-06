@@ -192,9 +192,11 @@ snooze(int secs)
 static const char *
 answer(tuya_device_t *d, int rc)
 {
+        const char *j = "";
+
         if (rc != TUYA_OK) return NULL;
-        const char *j = tuya_status_json(d);
-        return j ? j : "";
+        tuya_status_json(d, &j);        /* "" when there is none */
+        return j;
 }
 
 /* ask the cooker for its data points: its answer, or NULL */
@@ -304,14 +306,17 @@ read_config(const char *path, struct config *cfg)
         copy_whole(cfg->version, sizeof(cfg->version), "3.5");
 
         /* seatuya.conf(5), read by the parser hbnf generates in libseatuya */
-        conf = tuya_conf_load(path);
-        if (tuya_conf_error(conf) != NULL) {
-                fprintf(stderr, "error: %s\n", tuya_conf_error(conf));
+        if (tuya_conf_load(path, &conf) != TUYA_OK) {
+                const char *why = "out of memory";
+
+                if (conf != NULL)
+                        tuya_conf_error(conf, &why);
+                fprintf(stderr, "error: %s\n", why);
                 tuya_conf_free(conf);
                 return -1;
         }
         for (i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
-                if ((v = tuya_conf_get(conf, "sousvide", keys[i])) != NULL
+                if (tuya_conf_get(conf, "sousvide", keys[i], &v) == TUYA_OK
                     && !copy_whole(dst[i], size[i], v)) {
                         fprintf(stderr, "error: %s: [sousvide] %s is too long"
                             " (at most %zu characters)\n", path, keys[i],
