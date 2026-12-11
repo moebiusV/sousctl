@@ -2,6 +2,10 @@ sousctl NEWS
 
 0.9.0 (not yet released)
 
+* Packaging: dist/ has the files for a deb (built and tested), an rpm,
+  an Arch PKGBUILD, an Alpine APKBUILD and the FreeBSD, DragonFly,
+  OpenBSD and NetBSD ports; README.distributions says how to use them.
+
 * A guard against a crash of sousctl itself in a ramp: while a ramp (or a
   pause after one) runs, the cooker's timer is kept at 10 minutes, set at
   least once a minute, so a sousctl that dies leaves the cooker heating

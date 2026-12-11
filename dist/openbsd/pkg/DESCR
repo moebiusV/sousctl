@@ -1,0 +1,4 @@
+sousctl runs an Inkbird sous vide cooker from the command line, over
+the local network with no cloud: ramps, holds and pauses chained SoX-style,
+every target read back from the cooker, the cooker powered off when the
+chain ends or is stopped.  It talks to the cooker through libseatuya.

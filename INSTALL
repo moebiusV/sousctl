@@ -36,6 +36,8 @@ make's targets
   clean, distclean        distclean also removes what configure made
   dist                    sousctl-VERSION.tar.gz of what git holds at HEAD
 
+Packages: README.distributions (deb, rpm, pacman, apk, the BSD ports).
+
 At run time sousctl reads its cooker's address and keys from
 $XDG_CONFIG_HOME/seatuya/seatuya.conf (seatuya.conf(5), in seatuya), and
 keeps its lock in $XDG_RUNTIME_DIR.

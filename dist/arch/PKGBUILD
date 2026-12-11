@@ -1,0 +1,29 @@
+# Maintainer: MAINTAINER_NAME <MAINTAINER_EMAIL>
+pkgname=sousctl
+pkgver=0.9.0
+pkgrel=1
+pkgdesc='Command-line controller for Inkbird sous vide cookers'
+arch=('x86_64')
+url='https://github.com/moebiusV/sousctl'
+license=('ISC')
+depends=('glibc' 'seatuya')
+makedepends=('gcc' 'make')
+source=("$pkgname-$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+    cd "$pkgname-$pkgver"
+    ./configure --prefix=/usr
+    make
+}
+
+check() {
+    cd "$pkgname-$pkgver"
+    make check
+}
+
+package() {
+    cd "$pkgname-$pkgver"
+    make DESTDIR="$pkgdir" install
+    install -Dm644 COPYING "$pkgdir/usr/share/licenses/$pkgname/COPYING"
+}

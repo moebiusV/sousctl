@@ -1,0 +1,73 @@
+Packaging sousctl for Distributions
+===================================
+
+For packagers who want sousctl in their system's repository.  Template
+files for several systems are under dist/; the packager fills in the
+maintainer, the source URL, the checksums and the changelog.  Only the
+Debian one has been built and run (2026-12-11); the others are untested
+templates, laid out as seatuya's are.
+
+What sousctl is
+---------------
+
+A command-line program (sousctl(1)) that runs an Inkbird sous vide
+cooker over the local network.  One program, one man page, no daemon, no
+data files.  Its configuration is the [sousvide] section of
+$XDG_CONFIG_HOME/seatuya/seatuya.conf, written by the user (seatuya.conf(5),
+in seatuya); the package ships none.
+
+Dependencies
+------------
+
+Build:    a C17 compiler, make, and seatuya 0.2.0 or later, its header and
+          library (libseatuya.so.2: Debian libseatuya-dev, Fedora
+          seatuya-devel, Alpine seatuya-dev).  The configure script is
+          committed: autoconf, automake and libtool are not needed.
+Run:      libc, libm and libseatuya.so.2.
+Test:     make check needs no cooker and no network; it talks to a pretend
+          cooker on 127.0.0.1:6668 and is skipped, not failed, when that port
+          is taken (a build chroot needs a loopback).  About two minutes.
+
+How the build works
+-------------------
+
+    ./configure --prefix=/usr && make && make check && make install
+
+DESTDIR is honoured.  configure looks for seatuya under the prefix, then
+/usr/local, then /usr; --with-seatuya=PREFIX says where.  Outside /usr the
+library's directory is built in (rpath); for a package under /usr it is not.
+The tarball is made by `make dist` (what git holds at HEAD).
+
+Licence
+-------
+
+ISC (COPYING).  The test suite carries tiny-AES-c (the Unlicense, in
+tests/vendor) for its pretend cooker; it is not part of the program.
+
+Per-system notes
+================
+
+Debian / Ubuntu
+  Files:  dist/debian/
+  Build:  make dist; copy sousctl-0.9.0.tar.gz to ../sousctl_0.9.0.orig.tar.gz;
+          unpack it, ln -s dist/debian debian, dpkg-buildpackage -us -uc
+  Fill in: Maintainer in control, the changelog's name and date.
+
+Fedora / RHEL
+  Files:  dist/rpm/sousctl.spec
+  Build:  rpmbuild -ta sousctl-0.9.0.tar.gz  (or rpmbuild -ba the spec)
+  Fill in: the changelog.
+
+Arch Linux
+  Files:  dist/arch/PKGBUILD
+  Build:  makepkg -si          Fill in: Maintainer, source URL, sha256sums.
+
+Alpine
+  Files:  dist/alpine/APKBUILD
+  Build:  abuild -r            Fill in: Maintainer, source URL, sha512sums.
+
+FreeBSD, DragonFly (dports), OpenBSD, NetBSD (pkgsrc)
+  Files:  dist/freebsd/, dist/dragonfly/, dist/openbsd/, dist/netbsd/
+  Each depends on the seatuya port (net/seatuya).
+  Fill in: MAINTAINER, the distinfo hashes (from the tarball), and review
+  the PLIST after a test install.

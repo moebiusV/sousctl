@@ -3,6 +3,9 @@ sousctl ChangeLog.  One entry a commit, newest first; the entries before
 
 2026-12-11  David Walther
 
+	* dist/, README.distributions: packaging for deb, rpm, pacman, apk and
+	the FreeBSD, DragonFly, OpenBSD and NetBSD ports, as seatuya's.
+
 	* sousctl.c: the guard against a crash of sousctl in a ramp (POLICIES
 	2): guard_arm and poll_status keep the cooker's timer (DP 105) at
 	GUARD_MIN (10) minutes, set at least every GUARD_REFRESH_SEC (60)

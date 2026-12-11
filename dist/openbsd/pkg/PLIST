@@ -1,0 +1,7 @@
+@bin bin/sousctl
+@man man/man1/sousctl.1
+share/doc/sousctl/COPYING
+share/doc/sousctl/NEWS
+share/doc/sousctl/POLICIES
+share/doc/sousctl/README.md
+share/doc/sousctl/UNBOXING.md
