@@ -151,6 +151,18 @@ ck "ramp then hold: exit 0" exits 0
 ck "  the timer's last write is the hold's, 1 minute" sh -c "[ \"\$(sed -n 's/^CONTROL 105=//p' '$log' | tail -n 1)\" = 1 ]"
 stopfake
 
+echo "-s: straight to the target, no ramp"
+fake -w 200 -r 3
+sc hold 25C 0:05
+ck "without -s the target is led by the water (a write under 25.0 C)" sh -c "sed -n 's/^CONTROL 103=//p' '$log' | awk '\$1 < 250 { found = 1 } END { exit !found }'"
+stopfake
+fake -w 200 -r 3
+sc -s hold 25C 0:05
+ck "-s hold 25C: exit 0" exits 0
+ck "  the first target is 25.0 C at once" sh -c "[ \"\$(sed -n 's/^CONTROL 103=//p' '$log' | head -n 1)\" = 250 ]"
+ck "  and no other target was ever written" sh -c "[ \"\$(sed -n 's/^CONTROL 103=//p' '$log' | sort -u)\" = 250 ]"
+stopfake
+
 echo "^C while the cooker is gone"
 fake -r 1
 "$prog" -c "$conf" temp 50C hold 50C 1:00 > "$t/gone.out" 2>&1 &

@@ -2,6 +2,12 @@ sousctl NEWS
 
 0.9.0 (not yet released)
 
+* -s: straight to the target, no ramp.  A hold (or a ramp's start, or a
+  temp that is waited for) sets the target at once to the temperature
+  asked for, where sousctl otherwise holds it at most 1.0 C above the
+  water and raises it as the water rises.  Off by default: the lead is
+  what keeps the cooker's controller from winding up.
+
 * Packaging: dist/ has the files for a deb (built and tested), an rpm,
   an Arch PKGBUILD, an Alpine APKBUILD and the FreeBSD, DragonFly,
   OpenBSD and NetBSD ports; README.distributions says how to use them.

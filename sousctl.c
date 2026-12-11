@@ -2,7 +2,7 @@
  * sousctl ("sue kettle") — Local Tuya controller for Inkbird sous vide.
  *
  * Usage:
- *   sousctl [-v] [-n] [-c FILE] [-i IP] COMMAND [ARGS] [COMMAND [ARGS]] ...
+ *   sousctl [-v] [-n] [-s] [-c FILE] [-i IP] COMMAND [ARGS] [COMMAND [ARGS]] ...
  *
  * Commands chain SoX-style: each command consumes its own arguments,
  * then the next word is the next command.
@@ -511,6 +511,17 @@ static time_t g_last_answer;
    arrived).  A hold, which sets the timer to its own length, and
    circulate disarm it; a pause after a ramp keeps it, and polls. */
 static const int GUARD_MIN         = 10;
+
+/* -s: straight to the target, no ramp (the author, 2026-12-11: "start
+   sousctl right away, set it to 27C ... no ramp").  The target is set at
+   once to what was asked; LEAD_MAX does not hold it down to the water. */
+static bool g_straight;
+
+static int
+lead(int want, int actual)
+{
+        return g_straight ? want : lead_limited(want, actual);
+}
 static const int GUARD_REFRESH_SEC = 60;
 static bool   g_guard;
 static time_t g_guard_set;
@@ -768,9 +779,9 @@ wait_for_temp(tuya_device_t *d, int target_c_x10, bool unwind)
                         return;
                 }
                 if (unwind && time(NULL) - last_unwind >= UNWIND_EVERY
-                    && lead_limited(target_c_x10, current) < target_c_x10) {
+                    && lead(target_c_x10, current) < target_c_x10) {
                         unwind_windup(d, current,
-                            lead_limited(target_c_x10, current));
+                            lead(target_c_x10, current));
                         if (g_interrupted) return;
                         last_unwind = time(NULL);
                         last_set = -1;
@@ -788,7 +799,7 @@ wait_for_temp(tuya_device_t *d, int target_c_x10, bool unwind)
                         first = 0;
                 }
                 {
-                        int want = lead_limited(target_c_x10, current);
+                        int want = lead(target_c_x10, current);
                         if (want != last_set) {
                                 if (want != target_c_x10)
                                         vlog("  lead limited: target %.1f C"
@@ -1146,7 +1157,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                             steps, step_d / 10.0);
 
                         guard_arm();
-                        int prev_set = lead_limited(ph->start,
+                        int prev_set = lead(ph->start,
                             read_current_temp(d));
                         bool prev_lag = prev_set < ph->start; /* the target held down */
                         set_temp(d, prev_set);
@@ -1169,7 +1180,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                 if (g_interrupted) break;
                                 ensure_connected(d);
                                 int actual = read_current_temp(d);
-                                int set = lead_limited(target, actual);
+                                int set = lead(target, actual);
                                 set_temp(d, set);
                                 /* the reset; the water is from before this
                                    step's target, so "near" compares it with
@@ -1360,6 +1371,7 @@ usage(const char *prog)
 "  -c FILE    config file path\n"
 "  -i IP      override device IP address\n"
 "  -n         dry run (print schedule, no device connection)\n"
+"  -s         straight to each target: no lead limit, no windup reset\n"
 "  -v         verbose (timestamped log to stderr)\n",
             prog, prog, prog, prog);
 }
@@ -1390,7 +1402,7 @@ main(int argc, char **argv)
                     config_dir);
         }
 
-        while ((opt = getopt(argc, argv, "+c:i:nhv")) != -1) {
+        while ((opt = getopt(argc, argv, "+c:i:nshv")) != -1) {
                 switch (opt) {
                 case 'c':
                         if (!copy_whole(config_path, sizeof(config_path),
@@ -1410,6 +1422,7 @@ main(int argc, char **argv)
                         }
                         break;
                 case 'n': dry_run = true; break;
+                case 's': g_straight = true; break;
                 case 'v': verbose = true; break;
                 default:
                         usage(prog);

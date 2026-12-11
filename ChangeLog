@@ -3,6 +3,10 @@ sousctl ChangeLog.  One entry a commit, newest first; the entries before
 
 2026-12-11  David Walther
 
+	* sousctl.c, sousctl.1, tests/fake.sh: -s, straight to the target:
+	lead() is the target itself, not lead_limited's, so no lead limit and
+	no windup reset; tested with a fake cooker whose water lags.
+
 	* dist/, README.distributions: packaging for deb, rpm, pacman, apk and
 	the FreeBSD, DragonFly, OpenBSD and NetBSD ports, as seatuya's.
 

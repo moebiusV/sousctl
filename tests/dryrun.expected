@@ -108,6 +108,7 @@ Global options:
   -c FILE    config file path
   -i IP      override device IP address
   -n         dry run (print schedule, no device connection)
+  -s         straight to each target: no lead limit, no windup reset
   -v         verbose (timestamped log to stderr)
 exit 1
 == circulate 30:00 hold 50C 10:00 circulate 5

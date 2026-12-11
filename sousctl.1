@@ -3,7 +3,7 @@
 sousctl \- local Tuya controller for Inkbird sous vide cookers
 .SH SYNOPSIS
 .B sousctl
-[\fB\-hnv\fR] [\fB\-c\fR \fIFILE\fR] [\fB\-i\fR \fIIP\fR]
+[\fB\-hnsv\fR] [\fB\-c\fR \fIFILE\fR] [\fB\-i\fR \fIIP\fR]
 \fICOMMAND\fR [\fIARGS\fR] [\fICOMMAND\fR [\fIARGS\fR]] ...
 .SH DESCRIPTION
 .B sousctl
@@ -69,6 +69,16 @@ Verbose.  Prints timestamped action log to standard error.
 \fB\-n\fR
 Dry run.  Prints what would be done without connecting to the device.
 The configuration file must still be readable.
+.TP
+\fB\-s\fR
+Straight to the target.  Where the cooker has to heat up to a temperature
+(the start of a hold or a ramp, a
+.B temp
+that is waited for), the target is set at once to the temperature asked
+for.  By default it is held to at most 1.0 C above the water and raised as
+the water rises, which keeps the cooker's controller from winding up; with
+\fB\-s\fR there is no such lead and no windup reset, and the cooker
+heats as hard as it will.
 .TP
 \fB\-c\fR \fIFILE\fR
 Path to the config file (default:
