@@ -2,6 +2,12 @@ sousctl NEWS
 
 0.9.0 (not yet released)
 
+* A guard against a crash of sousctl itself in a ramp: while a ramp (or a
+  pause after one) runs, the cooker's timer is kept at 10 minutes, set at
+  least once a minute, so a sousctl that dies leaves the cooker heating
+  for 10 minutes at most.  A hold and circulate keep setting the timer to
+  their own length.
+
 * sousctl uses seatuya's single API (seatuya 0.2.0, libseatuya.so.2):
   tuya_open, tuya_refresh and tuya_status_json, tuya_set_bool and
   tuya_set_int, tuya_reconnect when the line is down, tuya_free.  The

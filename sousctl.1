@@ -289,12 +289,19 @@ it: 130 for
 129 for
 .BR SIGHUP .
 .SH BUGS
-There is no guard against
+If
 .B sousctl
-itself crashing: the cooker keeps heating.  In a
+itself crashes, the cooker keeps heating until its own timer (DP 105) ends
+it.  In a
 .B hold
-its own timer (DP 105) is set, and turns it off when the hold should have
-ended; a ramp has no such backstop.
+the timer is set to the hold's length.  In a
+.B ramp
+(and a
+.B pause
+after one) it is a dead man's switch: sousctl sets it to 10 minutes at
+least once a minute, so a crash leaves the cooker heating for 10 minutes
+at most.  Whether writing the timer restarts its count on the real cooker
+is assumed from the hold's use of it, not yet measured.
 .SH SEE ALSO
 .BR seatuya (3),
 .BR seatuya.conf (5),

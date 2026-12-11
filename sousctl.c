@@ -499,10 +499,39 @@ set_temp(tuya_device_t *d, int target_c_x10)
 static const int COOKER_GONE_SEC = 300;
 static time_t g_last_answer;
 
+/* The guard against a crash of sousctl itself in a ramp (POLICIES 2).  A
+   hold sets the cooker's own timer (DP 105) to its length, so the cooker
+   ends it if sousctl dies; a ramp has no length the cooker could be told,
+   since it waits for water that lags.  So the timer is a dead man's
+   switch: while a ramp runs, poll_status sets it to GUARD_MIN minutes at
+   least every GUARD_REFRESH_SEC, and a sousctl that dies leaves the cooker
+   heating for GUARD_MIN minutes at most, its target never more than
+   LEAD_MAX above the water.  The cooker's timer counts down while it
+   works (seen 2026-12-11: 600 set, 556 left 44 minutes after the water
+   arrived).  A hold, which sets the timer to its own length, and
+   circulate disarm it; a pause after a ramp keeps it, and polls. */
+static const int GUARD_MIN         = 10;
+static const int GUARD_REFRESH_SEC = 60;
+static bool   g_guard;
+static time_t g_guard_set;
+
+static void
+guard_arm(void)
+{
+        g_guard = true;
+        g_guard_set = 0;                /* the next poll sets the timer */
+}
+
 static const char *
 poll_status(tuya_device_t *d)
 {
         time_t now = time(NULL);
+        /* before the query: the answer lives in the handle, which a write
+           would overwrite */
+        if (g_guard && now - g_guard_set >= GUARD_REFRESH_SEC) {
+                (void)tuya_set_int(d, DPS_TIMER, GUARD_MIN);
+                g_guard_set = now;
+        }
         const char *resp = query(d);
         if (resp || !g_last_answer) {
                 g_last_answer = now;
@@ -913,6 +942,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                         int el = 0, first = -1, last = -1;
                         vlog("phase %d: circulate %d:%02d\n", pi + number,
                             ph->duration_secs / 60, ph->duration_secs % 60);
+                        g_guard = false;
                         set_temp(d, CIRCULATE_TARGET);
                         {       /* the cooker's own timer, as for a hold */
                                 int tm = ph->duration_secs / 60;
@@ -965,7 +995,20 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                             ph->duration_secs % 60);
                         tprintf("pause %d:%02d\n",
                             ph->duration_secs / 60, ph->duration_secs % 60);
-                        snooze(ph->duration_secs);
+                        if (g_guard) {  /* after a ramp: keep the timer fresh */
+                                for (int el = 0; el < ph->duration_secs
+                                    && !g_interrupted;) {
+                                        int chunk = POLL_INTERVAL_SEC;
+                                        if (el + chunk > ph->duration_secs)
+                                                chunk = ph->duration_secs - el;
+                                        snooze(chunk);
+                                        el += chunk;
+                                        if (g_interrupted) break;
+                                        ensure_connected(d);
+                                        (void)poll_status(d);
+                                }
+                        } else
+                                snooze(ph->duration_secs);
                         if (g_interrupted) break;
                         continue;
                 }
@@ -981,6 +1024,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                             pi + number, ph->start / 10.0,
                             ph->duration_secs / 60, ph->duration_secs % 60);
 
+                        g_guard = false;        /* the hold's own timer follows */
                         set_temp(d, ph->start);
                         /* Safety: engage device built-in timer so the cooker
                            auto-off if sousctl crashes mid-hold. DP 105 in
@@ -1101,6 +1145,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                             ph->duration_secs / 60, ph->duration_secs % 60,
                             steps, step_d / 10.0);
 
+                        guard_arm();
                         int prev_set = lead_limited(ph->start,
                             read_current_temp(d));
                         bool prev_lag = prev_set < ph->start; /* the target held down */

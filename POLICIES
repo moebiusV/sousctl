@@ -14,8 +14,9 @@ The program
    "success" or "FAILED"; raw JSON only with -v/--debug (2026-07-19..27).
 2  Power off on exit, on ^C and on a crash; verify every target by
    reading it back (2026-07; 2026-12-02).  Exit, ^C, kill and SIGHUP
-   are done; a crash of sousctl itself: details tbd (today only the
-   cooker's own timer, set in a hold, ends the heating).
+   are done; a crash of sousctl itself: the cooker's own timer ends the
+   heating, set to the hold's length in a hold and kept at 10 minutes
+   by sousctl in a ramp (2026-12-11).
 2a The cooker in a cheese vat: "+-0.5C maximum" (2026-07-20).
 3  Never skip ahead on a ramp; a ramp that lags is not FAILED (2026-07).
 4  A debug harness good enough that a weak model can diagnose from it

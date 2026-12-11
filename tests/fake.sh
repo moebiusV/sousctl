@@ -132,6 +132,25 @@ ck "SIGTERM: off is sent again until the cooker takes it" sh -c "[ \$(grep -c '1
 ck "  confirmed" grep -q 'power off — confirmed' "$t/int2.out"
 stopfake
 
+echo "a ramp, and a sousctl that dies (the guard, POLICIES 2)"
+fake
+"$prog" -c "$conf" ramp 20C 30C 10:00 > "$t/guard.out" 2>&1 &
+gpid=$!
+sleep 5
+kill -KILL $gpid                # a crash: no handler runs
+wait $gpid 2>/dev/null
+ck "the cooker's timer was set to 10 minutes in the ramp, before the crash" sh -c "grep -q '^CONTROL 105=10\$' '$log'"
+ck "  after the power on, before any other write of it" sh -c "[ \"\$(grep -c '105=' '$log')\" -eq 1 ] && [ \"\$(sed -n 's/^CONTROL //p' '$log' | head -n 1)\" = '101=true' ]"
+ck "  and nothing turned the cooker off (the crash left it to the timer)" sh -c "! grep -q '101=false' '$log'"
+stopfake
+
+echo "a hold keeps its own timer, not the guard's"
+fake
+sc ramp 20C 21C 0:20 hold 21C 0:40
+ck "ramp then hold: exit 0" exits 0
+ck "  the timer's last write is the hold's, 1 minute" sh -c "[ \"\$(sed -n 's/^CONTROL 105=//p' '$log' | tail -n 1)\" = 1 ]"
+stopfake
+
 echo "^C while the cooker is gone"
 fake -r 1
 "$prog" -c "$conf" temp 50C hold 50C 1:00 > "$t/gone.out" 2>&1 &

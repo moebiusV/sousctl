@@ -1,6 +1,18 @@
 sousctl ChangeLog.  One entry a commit, newest first; the entries before
 2026-12-03 are its commits in seatuya, kept when it left.
 
+2026-12-11  David Walther
+
+	* sousctl.c: the guard against a crash of sousctl in a ramp (POLICIES
+	2): guard_arm and poll_status keep the cooker's timer (DP 105) at
+	GUARD_MIN (10) minutes, set at least every GUARD_REFRESH_SEC (60)
+	seconds, while a ramp, or a pause after one, runs; a hold and
+	circulate disarm it and set their own length.  A pause after a ramp
+	now polls (every 20 s) instead of sleeping.
+	* tests/fake.sh: a ramp killed with SIGKILL has the timer at 10; a
+	ramp then hold ends with the hold's timer.
+	* sousctl.1, POLICIES, NEWS.
+
 2026-12-06  David Walther
 
 	* sousctl.c: seatuya 0.2.0's int status codes (POLICIES 3.3):
