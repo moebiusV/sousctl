@@ -1,0 +1,8 @@
+# GitHub Pages (Jekyll) settings: the front page is README.md
+title: sousctl
+description: "Control a Tuya sous-vide cooker over the LAN, in C, over seatuya"
+theme: jekyll-theme-cayman
+show_downloads: false
+markdown: kramdown
+kramdown:
+  parse_block_html: true
