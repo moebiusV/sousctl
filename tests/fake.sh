@@ -151,6 +151,16 @@ ck "ramp then hold: exit 0" exits 0
 ck "  the timer's last write is the hold's, 1 minute" sh -c "[ \"\$(sed -n 's/^CONTROL 105=//p' '$log' | tail -n 1)\" = 1 ]"
 stopfake
 
+echo "E2, low water, in a ramp: recovered at once, not at the end of the phase"
+fake -w 200 -r 3 -e 3
+sc ramp 20C 22C 1:20
+ck "the ramp: exit 0" exits 0
+ck "  E2 came" logged "E2"
+ck "  the next write after E2 is the power off of the recovery, not a target" sh -c "sed -n '/^E2/,\$p' '$log' | grep CONTROL | head -n 1 | grep -q '101=false'"
+ck "  turned on again (the probe)" sh -c "sed -n '/^E2/,\$p' '$log' | grep -q '101=true'"
+ck "  says so" said "probe successful"
+stopfake
+
 echo "-s: straight to the target, no ramp"
 fake -w 200 -r 3
 sc hold 25C 0:05

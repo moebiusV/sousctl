@@ -3,6 +3,10 @@ sousctl ChangeLog.  One entry a commit, newest first; the entries before
 
 2026-12-11  David Walther
 
+	* sousctl.c, tests/fake.sh: a ramp's step loop reads DP 107 and runs
+	recover_from_fault on E2 at once (it only noticed at the phase's end,
+	in wait_for_temp); tested with a fake cooker that faults mid-ramp.
+
 	* sousctl.c, sousctl.1, tests/fake.sh: -s, straight to the target:
 	lead() is the target itself, not lead_limited's, so no lead limit and
 	no windup reset; tested with a fake cooker whose water lags.

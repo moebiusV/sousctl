@@ -2,6 +2,11 @@ sousctl NEWS
 
 0.9.0 (not yet released)
 
+* Low water (E2) in a ramp is recovered at once.  The ramp's steps did not
+  read the fault: the cooker, which turns itself off on E2, was left off
+  and written to until the end of the phase, when the wait for the water
+  found it.  Now every step reads it, and the recovery is a hold's.
+
 * -s: straight to the target, no ramp.  A hold (or a ramp's start, or a
   temp that is waited for) sets the target at once to the temperature
   asked for, where sousctl otherwise holds it at most 1.0 C above the

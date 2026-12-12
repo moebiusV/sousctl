@@ -1179,7 +1179,22 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                 snooze(POLL_INTERVAL_SEC);
                                 if (g_interrupted) break;
                                 ensure_connected(d);
-                                int actual = read_current_temp(d);
+                                const char *sresp = poll_status(d);
+                                int actual = sresp ? parse_dp104(sresp) : -1;
+                                if (sresp && (parse_dp107(sresp)
+                                    & FAULT_E2_MASK) != 0) {
+                                        /* low water: the cooker has turned
+                                           itself off; do not write targets
+                                           to it, recover as a hold does
+                                           (it sets this step's target on
+                                           success) */
+                                        recover_from_fault(d, target);
+                                        if (g_interrupted) break;
+                                        prev_set = target;
+                                        prev_lag = false;
+                                        last_unwind = time(NULL);
+                                        continue;
+                                }
                                 int set = lead(target, actual);
                                 set_temp(d, set);
                                 /* the reset; the water is from before this
