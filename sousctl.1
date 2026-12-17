@@ -95,6 +95,19 @@ then
 .BR "arp \-a" ,
 then, under WSL, Windows'
 .BR "arp \-a" ).
+If the cooker is not in the table, or the connection to the address
+fails, it pings every address of the /24 that holds the configured
+address, to fill the table, looks the MAC up again, and, if the cooker
+has moved to a new address, connects there, prints
+.RB " note: IP changed from " X " to " Y
+(with the new address), and rewrites the
+.B ip
+value of the config file with
+.BR tuya_conf_set (3):
+the file is read by its grammar, written out again from the parse tree
+with that one value changed, read once more to check, and put in place
+through a temporary name.  Comments and blank lines in the file are not
+kept.
 .SH COMMANDS
 .TP
 .B status

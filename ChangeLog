@@ -1,6 +1,17 @@
 sousctl ChangeLog.  One entry a commit, newest first; the entries before
 2026-12-03 are its commits in seatuya, kept when it left.
 
+2026-12-16  David Walther
+
+	* sousctl.c, sousctl.1, NEWS: resolve_mac split into
+	scan_arp_tables and a probe_subnet (ping sweep of the configured
+	ip's /24); the sweep runs when the mac is not in the tables and
+	again when tuya_open fails, with one retry at a new address; the
+	connect error names an unresolved mac.  tuya_conf_set (seatuya) writes the
+	new ip into the config file when the connect succeeds at a new
+	address, and "IP changed from X to Y" is printed; the first draft's
+	line scanner is gone.  Not yet tested against a moved fake cooker.
+
 2026-12-11  David Walther
 
 	* sousctl.c, tests/fake.sh: a ramp's step loop reads DP 107 and runs

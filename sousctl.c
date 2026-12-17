@@ -356,16 +356,10 @@ progname(const char *argv0)
  * shows virtual interfaces, not the Windows host's LAN.
  */
 static bool
-resolve_mac(struct config *cfg)
+scan_arp_tables(struct config *cfg, const char *mac_norm)
 {
-        char mac_norm[32];
         FILE *fp;
         char line[512];
-
-        if (!cfg->mac[0])
-                return false;
-
-        mac_normalise(cfg->mac, mac_norm, sizeof(mac_norm));
 
         /* 1. /proc/net/arp — Linux native, and WSL2 virtual iface */
         fp = fopen("/proc/net/arp", "r");
@@ -427,7 +421,60 @@ resolve_mac(struct config *cfg)
         return false;
 }
 
+/*
+ * Wake the neighbours: one ping to every address of the /24 that holds the
+ * configured ip, in parallel, so that a cooker which has moved to a new
+ * DHCP lease shows up in the ARP tables.  The prefix is taken from the
+ * configured ip and only digits and dots are let through to the shell.
+ */
+static void
+probe_subnet(const struct config *cfg)
+{
+        char prefix[48];
+        size_t n = 0, dots = 0, len = strlen(cfg->ip);
 
+        for (size_t k = 0; k < len && n + 1 < sizeof(prefix); k++) {
+                char c = cfg->ip[k];
+                if (c == '.' && ++dots == 3) break;
+                if (c != '.' && (c < '0' || c > '9')) return;
+                prefix[n++] = c;
+        }
+        if (dots != 3 || n == 0) return;
+        prefix[n] = '\0';
+
+        char cmd[256];
+        int w = snprintf(cmd, sizeof(cmd),
+            "for i in $(seq 1 254); do"
+            " ping -c1 -W1 %s.$i >/dev/null 2>&1 & done; wait",
+            prefix);
+        if (w < 0 || (size_t)w >= sizeof(cmd)) return;
+        if (system(cmd) != 0)
+                vlog("subnet probe did not run cleanly\n");
+}
+
+/*
+ * Resolve a MAC address to an IP: the ARP tables first; if the cooker is
+ * not in them, wake the neighbours and read them once more.  Returns false
+ * when the MAC is not found, and the address in the file stays.
+ */
+static bool
+resolve_mac(struct config *cfg)
+{
+        char mac_norm[32];
+
+        if (!cfg->mac[0])
+                return false;
+
+        mac_normalise(cfg->mac, mac_norm, sizeof(mac_norm));
+
+        if (scan_arp_tables(cfg, mac_norm))
+                return true;
+
+        vlog("MAC %s not in the ARP tables, probing %s's subnet\n",
+            cfg->mac, cfg->ip);
+        probe_subnet(cfg);
+        return scan_arp_tables(cfg, mac_norm);
+}
 
 /*
  * Set the target (DP 103) and read it back.  A device that is busy, or that
@@ -1457,7 +1504,10 @@ main(int argc, char **argv)
         }
 
         struct config cfg;
+        bool mac_unresolved = false;
         if (read_config(config_path, &cfg) != 0) return 1;
+        char file_ip[sizeof(cfg.ip)];       /* what the config file says */
+        copy_whole(file_ip, sizeof(file_ip), cfg.ip);
 
         /* ^C, kill, and a closed terminal or ssh session (SIGHUP) all end
            the chain the same way: the loops stop and the cooker is powered
@@ -1469,7 +1519,7 @@ main(int argc, char **argv)
         if (override_ip[0]) {
                 copy_whole(cfg.ip, sizeof(cfg.ip), override_ip);   /* same size */
         } else if (cfg.mac[0]) {
-                resolve_mac(&cfg);
+                mac_unresolved = !resolve_mac(&cfg);
         }
 
         /* The chain, read and checked whole before anything is sent: a bad
@@ -1652,12 +1702,49 @@ main(int argc, char **argv)
                 free(phases); return 1;
         }
         tuya_device_t *d = NULL;
-        if (tuya_open(&d, cfg.device_id,
-            cfg.ip, cfg.local_key, cfg.version) != TUYA_OK) {
+        int opened = tuya_open(&d, cfg.device_id,
+            cfg.ip, cfg.local_key, cfg.version);
+        if (opened != TUYA_OK && !override_ip[0] && cfg.mac[0]) {
+                /* The cooker may have a new DHCP lease: sweep the subnet
+                   to refill the ARP tables, look the MAC up again, and
+                   try once more if the address changed. */
+                char old_ip[sizeof(cfg.ip)];
+                copy_whole(old_ip, sizeof(old_ip), cfg.ip);
+                fprintf(stderr, "note: connect to %s failed; looking for"
+                    " MAC %s on the subnet\n", old_ip, cfg.mac);
+                probe_subnet(&cfg);
+                char mac_norm[32];
+                mac_normalise(cfg.mac, mac_norm, sizeof(mac_norm));
+                if (scan_arp_tables(&cfg, mac_norm)) {
+                        mac_unresolved = false;
+                        if (strcmp(old_ip, cfg.ip) != 0) {
+                                fprintf(stderr, "note: the cooker is now at"
+                                    " %s (was %s)\n", cfg.ip, old_ip);
+                                opened = tuya_open(&d, cfg.device_id,
+                                    cfg.ip, cfg.local_key, cfg.version);
+                        }
+                }
+        }
+        if (opened != TUYA_OK) {
                 fprintf(stderr, "error: connect to %s failed\n", cfg.ip);
+                if (mac_unresolved)
+                        fprintf(stderr, "note: MAC %s was not found on the"
+                            " network, so %s is the address from the config"
+                            " file, which may be stale; is the cooker on?\n",
+                            cfg.mac, cfg.ip);
                 free(phases); return 1;
         }
         vlog("connected to %s (v%s)\n", cfg.ip, cfg.version);
+        if (!override_ip[0] && strcmp(file_ip, cfg.ip) != 0) {
+                fprintf(stderr, "note: IP changed from %s to %s\n",
+                    file_ip, cfg.ip);
+                if (tuya_conf_set(config_path, "sousvide", "ip", cfg.ip)
+                    == TUYA_OK)
+                        fprintf(stderr, "note: %s updated\n", config_path);
+                else
+                        fprintf(stderr, "warning: could not update ip in"
+                            " %s; set it by hand\n", config_path);
+        }
 
         bool powered = false;   /* turned on by this run, not since off */
         int r = 0;
