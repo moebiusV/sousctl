@@ -4,7 +4,7 @@
  * told another port), with the cooker's data points and a little of its
  * behaviour.
  *
- *     fakecooker -k KEY -l LOG [-w WATER] [-r RATE] [-d DROPS] [-o OFFS] [-e N] [-t SECS]
+ *     fakecooker -k KEY -l LOG [-w WATER] [-r RATE] [-d DROPS] [-o OFFS] [-e N] [-E N] [-F] [-t SECS]
  *
  *   -k KEY    the local key (16 bytes), as in the test's seatuya.conf
  *   -l LOG    every request, a line each: "QUERY", "CONTROL 103=500", ...
@@ -20,6 +20,9 @@
  *   -e N      after N status queries with the cooker on, E2 (low water),
  *             once: bit 1 of dp 107 set, and the cooker turns itself off,
  *             as the real one does; turning it on clears it
+ *   -E N      after N status queries with the cooker on, E3 (overheat),
+ *             once: bit 2 of dp 107 set, cooker off; turning on does NOT clear it
+ *   -F        Fahrenheit mode (dp 108 = false)
  *   -t SECS   exit after SECS seconds (default 120), so a test never hangs
  *
  * It prints "ready" on the standard output when it listens.  It serves up
@@ -73,7 +76,7 @@ static struct {
 
 static uint8_t key[16];
 static FILE *reqlog;
-static int rate, drops, offdrops, e2_after = -1, queries_on;
+static int rate, drops, offdrops, e2_after = -1, e3_after = -1, queries_on;
 
 static uint32_t
 crc32(const uint8_t *p, size_t n)
@@ -231,6 +234,13 @@ on_query(void)
 		fprintf(reqlog, "E2\n");
 		return;
 	}
+	if (e3_after >= 0 && queries_on > e3_after && !(st.fault & 4)) {
+		st.fault |= 4;
+		st.power = 0;                   /* overheat: stays set across power-on */
+		e3_after = -1;                  /* once */
+		fprintf(reqlog, "E3\n");
+		return;
+	}
 	if (rate == 0)
 		st.water = st.target;
 	else if (st.water < st.target)
@@ -302,7 +312,7 @@ main(int argc, char **argv)
 	int ch, secs = 120, one = 1;
 	struct sockaddr_in a;
 
-	while ((ch = getopt(argc, argv, "k:l:w:r:d:o:e:t:")) != -1)
+	while ((ch = getopt(argc, argv, "k:l:w:r:d:o:e:E:Ft:")) != -1)
 		switch (ch) {
 		case 'k': keytext = optarg; break;
 		case 'l': logpath = optarg; break;
@@ -311,11 +321,13 @@ main(int argc, char **argv)
 		case 'd': drops = atoi(optarg); break;
 		case 'o': offdrops = atoi(optarg); break;
 		case 'e': e2_after = atoi(optarg); break;
+		case 'E': e3_after = atoi(optarg); break;
+		case 'F': st.celsius = 0; break;
 		case 't': secs = atoi(optarg); break;
 		default: return 2;
 		}
 	if (!keytext || strlen(keytext) != 16 || !logpath) {
-		fprintf(stderr, "usage: fakecooker -k KEY -l LOG [-w WATER] [-r RATE] [-d DROPS] [-o OFFS] [-e N] [-t SECS]\n");
+		fprintf(stderr, "usage: fakecooker -k KEY -l LOG [-w WATER] [-r RATE] [-d DROPS] [-o OFFS] [-e N] [-E N] [-F] [-t SECS]\n");
 		return 2;
 	}
 	memcpy(key, keytext, 16);

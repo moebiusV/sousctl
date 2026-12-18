@@ -90,6 +90,14 @@ ck "off: exit 0" exits 0
 ck "  101=false" logged "101=false"
 stopfake
 
+echo "off in Fahrenheit mode (108=false must not spoof 101=false)"
+fake -F -o 2
+sc temp 50C off
+ck "off in F mode, first two offs dropped: exit 0" exits 0
+ck "  101=false sent three times" sh -c "[ \$(grep -c '101=false' '$log') -eq 3 ]"
+ck "  power off confirmed" said "power off — confirmed"
+stopfake
+
 echo "a hold, and the lock"
 fake
 "$prog" -c "$conf" hold 50C 0:05 > "$t/hold.out" 2>&1 &

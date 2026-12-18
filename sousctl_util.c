@@ -205,6 +205,37 @@ parse_duration(const char *s, bool *ok)
         return (int)secs;
 }
 
+/* The boolean value of DP in a status JSON string: 0, or -1 when absent or not bool. */
+int
+parse_dp_bool(const char *json, const char *dp, bool *out)
+{
+        char key[16];
+        const char *p;
+
+        if (!json || !dp || !out)
+                return -1;
+        snprintf(key, sizeof(key), "\"%s\"", dp);
+        if (!(p = strstr(json, key)))
+                return -1;
+        p += strlen(key);
+        while (*p == ' ' || *p == '\t')
+                p++;
+        if (*p != ':')
+                return -1;
+        p++;
+        while (*p == ' ' || *p == '\t')
+                p++;
+        if (strncmp(p, "true", 4) == 0 && !isalnum((unsigned char)p[4]) && p[4] != '_') {
+                *out = true;
+                return 0;
+        }
+        if (strncmp(p, "false", 5) == 0 && !isalnum((unsigned char)p[5]) && p[5] != '_') {
+                *out = false;
+                return 0;
+        }
+        return -1;
+}
+
 /* The integer value of DP in a status JSON string: 0, or -1 when absent. */
 int
 parse_dp_int(const char *json, const char *dp, int *out)
@@ -231,11 +262,8 @@ parse_dp_int(const char *json, const char *dp, int *out)
 int
 parse_dp104(const char *json)
 {
-        const char *p = strstr(json, "\"104\"");
-        if (!p) return -1;
-        p = strchr(p, ':');
-        if (!p) return -1;
-        return (int)strtol(p + 1, NULL, 10);
+        int v;
+        return parse_dp_int(json, "104", &v) == 0 ? v : -1;
 }
 
 /*
@@ -270,11 +298,8 @@ parse_dp102(const char *json, char *buf, size_t bufsz)
 int
 parse_dp107(const char *json)
 {
-        const char *p = strstr(json, "\"107\"");
-        if (!p) return 0;
-        p = strchr(p, ':');
-        if (!p) return 0;
-        return (int)strtol(p + 1, NULL, 10);
+        int v;
+        return parse_dp_int(json, "107", &v) == 0 ? v : 0;
 }
 
 /* WANT, or no more than LEAD_MAX above the water when it is below that

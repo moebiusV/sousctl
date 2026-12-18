@@ -181,8 +181,15 @@ main(void)
 	ck("a header line: no", !arp_finds("IP address       HW type     Flags       HW address            Mask     Device", "x"));
 
 	printf("replies\n");
-	const char *j = "{\"dps\":{\"101\":true,\"102\":\"working\",\"103\":500,\"104\":487,\"107\":3}}";
+	const char *j = "{\"dps\":{\"101\":true,\"102\":\"working\",\"103\":500,\"104\":487,\"107\":3,\"108\":false}}";
+	bool bv = false;
 	ck("dp 103", parse_dp_int(j, "103", &v) == 0 && v == 500);
+	ck("dp 101 bool true (108=false follows)", parse_dp_bool(j, "101", &bv) == 0 && bv);
+	ck("dp 108 bool false", parse_dp_bool(j, "108", &bv) == 0 && !bv);
+	ck("dp 101 after space", parse_dp_bool("{\"101\": false}", "101", &bv) == 0 && !bv);
+	ck("dp 101 absent", parse_dp_bool(j, "105", &bv) == -1);
+	ck("dp 103 (int): not a bool", parse_dp_bool(j, "103", &bv) == -1);
+	ck("dp 101 truex: not a bool", parse_dp_bool("{\"101\":truex}", "101", &bv) == -1);
 	ck("dp 101 (a boolean): not an integer", parse_dp_int(j, "101", &v) == -1);
 	ck("dp 105 absent", parse_dp_int(j, "105", &v) == -1);
 	ck("dp 104", parse_dp104(j) == 487);

@@ -28,6 +28,7 @@ void mac_normalise(const char *raw, char *out, size_t outsz);
 bool arp_line_match(const char *line, const char *mac_norm, char *ip_out, size_t ipsz);
 int parse_temp(const char *s, bool *ok);
 int parse_duration(const char *s, bool *ok);
+int parse_dp_bool(const char *json, const char *dp, bool *out);
 int parse_dp_int(const char *json, const char *dp, int *out);
 int parse_dp104(const char *json);
 const char * parse_dp102(const char *json, char *buf, size_t bufsz);

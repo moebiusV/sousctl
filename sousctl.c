@@ -53,6 +53,9 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <sys/file.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
 
 /* ------------------------------------------------------------------ */
 /*  Globals                                                            */
@@ -168,6 +171,7 @@ static const int MAX_NON_E2_PROBES = 2;
    Only bits 1-7 indicate faults.  Bit 0 alone (raw 0x01) = normal.
    Transitions seen: 1->3 (fault triggered), 3->1 (fault cleared). */
 static const int FAULT_E2_MASK     = 2;
+static const int FAULT_ANY_MASK    = 0xfe;
 
 
 /* Temperature heuristic: if bath temp rises within this many decicelsius
@@ -238,13 +242,10 @@ verified_off(tuya_device_t *d)
                 snooze(1);
                 ensure_connected(d);
                 const char *s = query(d);
-                if (s) {
-                        const char *p = strstr(s, "\"101\"");
-                        bool off = p && strstr(p, "false");
-                        if (off) {
-                                tprintf("power off — confirmed\n");
-                                return 0;
-                        }
+                bool on = true;
+                if (s && parse_dp_bool(s, "101", &on) == 0 && !on) {
+                        tprintf("power off — confirmed\n");
+                        return 0;
                 }
                 /* no giving up on ^C: that is when the off matters most
                    (a second ^C still exits at once) */
@@ -422,10 +423,9 @@ scan_arp_tables(struct config *cfg, const char *mac_norm)
 }
 
 /*
- * Wake the neighbours: one ping to every address of the /24 that holds the
- * configured ip, in parallel, so that a cooker which has moved to a new
- * DHCP lease shows up in the ARP tables.  The prefix is taken from the
- * configured ip and only digits and dots are let through to the shell.
+ * Wake the neighbours: one UDP datagram to every address of the /24 that
+ * holds the configured ip so that a cooker with a new DHCP lease shows up
+ * in the ARP tables.  Portable across Linux, BSDs, and macOS (no shell seq).
  */
 static void
 probe_subnet(const struct config *cfg)
@@ -442,14 +442,30 @@ probe_subnet(const struct config *cfg)
         if (dots != 3 || n == 0) return;
         prefix[n] = '\0';
 
-        char cmd[256];
-        int w = snprintf(cmd, sizeof(cmd),
-            "for i in $(seq 1 254); do"
-            " ping -c1 -W1 %s.$i >/dev/null 2>&1 & done; wait",
-            prefix);
-        if (w < 0 || (size_t)w >= sizeof(cmd)) return;
-        if (system(cmd) != 0)
-                vlog("subnet probe did not run cleanly\n");
+        int fd = socket(AF_INET, SOCK_DGRAM, 0);
+        if (fd < 0) {
+                vlog("subnet probe socket failed\n");
+                return;
+        }
+        int fl = fcntl(fd, F_GETFL);
+        if (fl >= 0)
+                (void)fcntl(fd, F_SETFL, fl | O_NONBLOCK);
+
+        struct sockaddr_in sa;
+        memset(&sa, 0, sizeof(sa));
+        sa.sin_family = AF_INET;
+        sa.sin_port = htons(9);
+
+        for (int host = 1; host <= 254; host++) {
+                char addr[64];
+                snprintf(addr, sizeof(addr), "%s.%d", prefix, host);
+                if (inet_pton(AF_INET, addr, &sa.sin_addr) == 1)
+                        (void)sendto(fd, "", 1, 0,
+                            (const struct sockaddr *)&sa, sizeof(sa));
+        }
+        close(fd);
+        struct timespec ts = { 0, 300000000L };
+        nanosleep(&ts, NULL);
 }
 
 /*
@@ -587,8 +603,10 @@ poll_status(tuya_device_t *d)
         /* before the query: the answer lives in the handle, which a write
            would overwrite */
         if (g_guard && now - g_guard_set >= GUARD_REFRESH_SEC) {
-                (void)tuya_set_int(d, DPS_TIMER, GUARD_MIN);
-                g_guard_set = now;
+                if (tuya_set_int(d, DPS_TIMER, GUARD_MIN) == TUYA_OK)
+                        g_guard_set = now;
+                else
+                        vlog("warning: guard timer refresh failed, will retry\n");
         }
         const char *resp = query(d);
         if (resp || !g_last_answer) {
@@ -637,10 +655,10 @@ read_current_temp(tuya_device_t *d)
  * ramp/hold loop.  On ALARM, exits the process.
  */
 static void
-recover_from_fault(tuya_device_t *d, int target_c_x10)
+recover_from_fault(tuya_device_t *d, int target_c_x10, int initial_fault)
 {
         int pre_fault_temp = target_c_x10;  /* best guess at time of fault */
-        int fault_code = 0;
+        int fault_code = initial_fault;
         bool is_e2;
         int max_probes, probe_count = 0, backoff_idx = 0;
         int nlevels = (int)(sizeof(PROBE_BACKOFF) / sizeof(PROBE_BACKOFF[0]));
@@ -649,11 +667,9 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
         {
                 const char *resp = poll_status(d);
                 if (resp) {
-                        const char *p = strstr(resp, "\"107\"");
-                        if (p) {
-                                p = strchr(p, ':');
-                                if (p) fault_code = (int)strtol(p+1,NULL,10);
-                        }
+                        int f = parse_dp107(resp);
+                        if (f & FAULT_ANY_MASK)
+                                fault_code = f;
                         /* Snapshot current temp for heuristic */
                         int cur = parse_dp104(resp);
                         if (cur >= 0) pre_fault_temp = cur;
@@ -707,39 +723,43 @@ recover_from_fault(tuya_device_t *d, int target_c_x10)
                 (void)tuya_set_bool(d, DPS_POWER, 1);   /* the reply is not needed */
 
                 /* Observe for PROBE_WINDOW_SEC */
-                bool stuck = true;
+                bool ok = true;
+                int polls_ok = 0;
                 for (int w = 0; w < PROBE_WINDOW_SEC; w += 2) {
                         snooze(2);
                         if (g_interrupted) goto shutdown;
                         const char *resp = poll_status(d);
                         if (!resp) continue;
-                        int  f107 = 0;
+                        polls_ok++;
+                        int  f107 = parse_dp107(resp);
                         char stat[32] = {0};
-                        {
-                                const char *p=strstr(resp,"\"107\"");
-                                if(p){p=strchr(p,':');
-                                    if(p)f107=(int)strtol(p+1,NULL,10);}
-                        }
+                        bool power_on = false;
+                        bool have_power = (parse_dp_bool(resp, "101", &power_on) == 0);
                         parse_dp102(resp, stat, sizeof(stat));
                         /* ISV-300W: after recovery, 107=1 (not 0) is
-                   the normal running state.  Check that the
-                   E2/dry-run bit cleared and device is on. */
-                if ((f107 & FAULT_E2_MASK) != 0) {
+                           the normal running state.  Check that all fault
+                           bits cleared and power remained on. */
+                        if ((f107 & FAULT_ANY_MASK) != 0 || (have_power && !power_on)) {
                                 tprintf("  re-faulted after %d s"
-                                    " (107=0x%02x, st=%s)\n",
-                                    w + 2, f107, stat);
+                                    " (107=0x%02x, st=%s, pwr=%s)\n",
+                                    w + 2, f107, stat[0] ? stat : "?",
+                                    have_power ? (power_on ? "on" : "off") : "?");
                                 (void)tuya_set_bool(d, DPS_POWER, 0);   /* the reply is not needed */
-                                stuck = false;
+                                ok = false;
                                 break;
                         }
                 }
 
-                if (stuck) {
+                if (ok && polls_ok > 0) {
                         tprintf("  probe successful — resuming\n");
                         /* Re-assert target setpoint in case firmware
                            cleared it across the fault */
                         set_temp(d, target_c_x10);
                         return;
+                }
+                if (polls_ok == 0) {
+                        tprintf("  no response during probe window — retrying\n");
+                        (void)tuya_set_bool(d, DPS_POWER, 0);
                 }
 
                 /* Advance backoff */
@@ -808,8 +828,8 @@ wait_for_temp(tuya_device_t *d, int target_c_x10, bool unwind)
                 char status[32];
                 parse_dp102(resp, status, sizeof(status));
 
-                if ((dp107 & FAULT_E2_MASK) != 0) {
-                        recover_from_fault(d, target_c_x10);
+                if ((dp107 & FAULT_ANY_MASK) != 0) {
+                        recover_from_fault(d, target_c_x10, dp107);
                         first = 1;
                         continue;
                 }
@@ -883,40 +903,19 @@ cmd_status(tuya_device_t *d)
 
         int power = 0, target = 0, current = 0, timer = 0, remain = 0;
         int fault = 0, unit = 0, recipe = 0, cal = 0;
+        bool bpower = false, bunit = false;
         char status[32] = {0};
 
-        const char *p = dps;
-        while ((p = strchr(p, '"')) != NULL) {
-                long dp_id = strtol(p + 1, NULL, 10);
-                p = strchr(p + 1, ':');
-                if (!p) break;
-                p++;
-
-                switch ((int)dp_id) {
-                case 101: power  = (strncmp(p, "true", 4) == 0); break;
-                case 102:
-                        if (*p == '"') {
-                                p++;
-                                const char *end = strchr(p, '"');
-                                if (end) {
-                                        int len = (int)(end - p);
-                                        if (len > 31) len = 31;
-                                        memcpy(status, p, (size_t)len);
-                                        status[len] = '\0';
-                                        p = (char *)end + 1;
-                                }
-                        }
-                        break;
-                case 103: target  = (int)strtol(p, NULL, 10); break;
-                case 104: current = (int)strtol(p, NULL, 10); break;
-                case 105: timer   = (int)strtol(p, NULL, 10); break;
-                case 106: remain  = (int)strtol(p, NULL, 10); break;
-                case 107: fault   = (int)strtol(p, NULL, 10); break;
-                case 108: unit    = (strncmp(p, "true", 4) == 0); break;
-                case 109: recipe  = (int)strtol(p, NULL, 10); break;
-                case 110: cal     = (int)strtol(p, NULL, 10); break;
-                }
-        }
+        if (parse_dp_bool(dps, "101", &bpower) == 0) power = bpower ? 1 : 0;
+        parse_dp102(dps, status, sizeof(status));
+        (void)parse_dp_int(dps, "103", &target);
+        (void)parse_dp_int(dps, "104", &current);
+        (void)parse_dp_int(dps, "105", &timer);
+        (void)parse_dp_int(dps, "106", &remain);
+        (void)parse_dp_int(dps, "107", &fault);
+        if (parse_dp_bool(dps, "108", &bunit) == 0) unit = bunit ? 1 : 0;
+        (void)parse_dp_int(dps, "109", &recipe);
+        (void)parse_dp_int(dps, "110", &cal);
 
         tprintf("  Power:          %s\n", power ? "ON" : "OFF");
         tprintf("  Status:         %s%s\n", status[0] ? status : "?",
@@ -975,6 +974,16 @@ struct phase {
    db/amend/inkbird_sousvide_cooker.device).  Celsius * 10. */
 static const int CIRCULATE_TARGET = 0;
 
+static void
+set_timer_best_effort(tuya_device_t *d, int mins)
+{
+        if (tuya_set_int(d, DPS_TIMER, mins) == TUYA_OK)
+                return;
+        ensure_connected(d);
+        if (tuya_set_int(d, DPS_TIMER, mins) != TUYA_OK)
+                tprintf("warning: could not set cooker timer to %d min\n", mins);
+}
+
 static int
 run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
 {
@@ -992,6 +1001,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                             pi + number, ph->start / 10.0);
                         set_temp(d, ph->start);
                         wait_for_temp(d, ph->start, false);
+                        if (g_interrupted) break;
                         tprintf("temp %.1f C\n", ph->start / 10.0);
                         continue;
                 }
@@ -1005,7 +1015,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                         {       /* the cooker's own timer, as for a hold */
                                 int tm = ph->duration_secs / 60;
                                 if (tm < 1) tm = 1;
-                                (void)tuya_set_int(d, DPS_TIMER, tm);
+                                set_timer_best_effort(d, tm);
                         }
                         first = read_current_temp(d);
                         if (first >= 0)
@@ -1030,8 +1040,8 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                 if (!resp) continue;
                                 int actual = parse_dp104(resp);
                                 int dp107  = parse_dp107(resp);
-                                if ((dp107 & FAULT_E2_MASK) != 0) {
-                                        recover_from_fault(d, CIRCULATE_TARGET);
+                                if ((dp107 & FAULT_ANY_MASK) != 0) {
+                                        recover_from_fault(d, CIRCULATE_TARGET, dp107);
                                         continue;
                                 }
                                 if (actual >= 0) {
@@ -1091,9 +1101,10 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                 int tm = ph->duration_secs / 60;
                                 if (tm < 1) tm = 1;
                                 vlog("  device timer set to %d min\n", tm);
-                                (void)tuya_set_int(d, DPS_TIMER, tm);   /* the reply is not needed */
+                                set_timer_best_effort(d, tm);
                         }
                         wait_for_temp(d, ph->start, false);
+                        if (g_interrupted) break;
                         {
                                 int cur = read_current_temp(d);
                                 tprintf("hold %.1f C for %d:%02d"
@@ -1126,8 +1137,8 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                 char status[32];
                                 parse_dp102(resp, status, sizeof(status));
 
-                                if ((dp107 & FAULT_E2_MASK) != 0) {
-                                        recover_from_fault(d, ph->start);
+                                if ((dp107 & FAULT_ANY_MASK) != 0) {
+                                        recover_from_fault(d, ph->start, dp107);
                                         cold_since = -1;
                                         cold_max_delta = 0;
                                         continue;
@@ -1143,8 +1154,8 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                             " target: heater off until it"
                                             " falls back\n", actual / 10.0,
                                             (actual - ph->start) / 10.0);
-                                        (void)tuya_set_bool(d, DPS_POWER, 0);
-                                        guard_off = 1;
+                                        if (verified_off(d) == 0)
+                                                guard_off = 1;
                                         continue;
                                 }
                                 if (guard_off) {
@@ -1155,10 +1166,12 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                         if (left < 1) left = 1;
                                         tprintf("  back to %.1f C: heater"
                                             " on\n", actual / 10.0);
-                                        (void)tuya_set_bool(d, DPS_POWER, 1);
+                                        if (tuya_set_bool(d, DPS_POWER, 1) != TUYA_OK) {
+                                                ensure_connected(d);
+                                                (void)tuya_set_bool(d, DPS_POWER, 1);
+                                        }
                                         set_temp(d, ph->start);
-                                        (void)tuya_set_int(d, DPS_TIMER,
-                                            left);
+                                        set_timer_best_effort(d, left);
                                         guard_off = 0;
                                         continue;
                                 }
@@ -1189,7 +1202,10 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                            switched off; at the end of the chain it is
                            switched off anyway */
                         if (guard_off && !g_interrupted) {
-                                (void)tuya_set_bool(d, DPS_POWER, 1);
+                                if (tuya_set_bool(d, DPS_POWER, 1) != TUYA_OK) {
+                                        ensure_connected(d);
+                                        (void)tuya_set_bool(d, DPS_POWER, 1);
+                                }
                         }
                 } else {
                         vlog("phase %d: ramp %.1f -> %.1f C over %d:%02d"
@@ -1228,14 +1244,14 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                                 ensure_connected(d);
                                 const char *sresp = poll_status(d);
                                 int actual = sresp ? parse_dp104(sresp) : -1;
-                                if (sresp && (parse_dp107(sresp)
-                                    & FAULT_E2_MASK) != 0) {
-                                        /* low water: the cooker has turned
+                                int dp107 = sresp ? parse_dp107(sresp) : 0;
+                                if (sresp && (dp107 & FAULT_ANY_MASK) != 0) {
+                                        /* fault: the cooker has turned
                                            itself off; do not write targets
                                            to it, recover as a hold does
                                            (it sets this step's target on
                                            success) */
-                                        recover_from_fault(d, target);
+                                        recover_from_fault(d, target, dp107);
                                         if (g_interrupted) break;
                                         prev_set = target;
                                         prev_lag = false;
@@ -1280,6 +1296,7 @@ run_ramp(tuya_device_t *d, struct phase *phases, int nphases, int number)
                            block until water reaches end temp before
                            transitioning to the next phase. */
                         wait_for_temp(d, ph->end, ph->end > ph->start);
+                        if (g_interrupted) break;
                 }
 
                 /* Report overtime if the phase took significantly
@@ -1512,9 +1529,16 @@ main(int argc, char **argv)
         /* ^C, kill, and a closed terminal or ssh session (SIGHUP) all end
            the chain the same way: the loops stop and the cooker is powered
            off.  A closed pipe on stdout must not kill us before that. */
-        signal(SIGINT, signal_handler);
-        signal(SIGTERM, signal_handler);
-        signal(SIGHUP, signal_handler);
+        {
+                struct sigaction sa;
+                memset(&sa, 0, sizeof(sa));
+                sa.sa_handler = signal_handler;
+                sigemptyset(&sa.sa_mask);
+                sa.sa_flags = 0;
+                sigaction(SIGINT, &sa, NULL);
+                sigaction(SIGTERM, &sa, NULL);
+                sigaction(SIGHUP, &sa, NULL);
+        }
         signal(SIGPIPE, SIG_IGN);
         if (override_ip[0]) {
                 copy_whole(cfg.ip, sizeof(cfg.ip), override_ip);   /* same size */
@@ -1784,9 +1808,7 @@ main(int argc, char **argv)
                                 snooze(2);
                                 s = query(d);
                                 if (s) {
-                                        const char *q = strstr(s, "\"101\"");
-                                        if (q && (q = strchr(q, ':')))
-                                                on = strncmp(q + 1, "true", 4) == 0;
+                                        (void)parse_dp_bool(s, "101", &on);
                                         if (verbose) tprintf("  %s\n", s);
                                 }
                                 tprintf("power %s\n",
