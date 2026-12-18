@@ -20,11 +20,11 @@ DOCS = README.md UNBOXING.md NEWS POLICIES COPYING
 
 all: sousctl
 
-sousctl: sousctl.c sousctl_util.c sousctl_util.h config.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ sousctl.c sousctl_util.c $(LDFLAGS) $(LIBS)
+sousctl: sousctl.c sousctl_util.c sousctl_util.h sa.c sa.h config.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ sousctl.c sousctl_util.c sa.c $(LDFLAGS) $(LIBS)
 
-test_util: tests/test_util.c sousctl_util.c sousctl_util.h config.h
-	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_util.c sousctl_util.c -lm
+test_util: tests/test_util.c sousctl_util.c sousctl_util.h sa.c sa.h config.h
+	$(CC) $(CPPFLAGS) $(CFLAGS) -o $@ tests/test_util.c sousctl_util.c sa.c -lm
 
 # the pretend cooker the tests talk to (tests/fakecooker.c), on 127.0.0.1:6668
 fakecooker: tests/fakecooker.c tests/vendor/aes.c tests/vendor/aes.h config.h
@@ -54,8 +54,8 @@ check-slow:
 SAN = -g -O1 -fsanitize=address,undefined -fno-omit-frame-pointer
 check-asan: fakecooker
 	mkdir -p san
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(SAN) -o san/sousctl sousctl.c sousctl_util.c $(LDFLAGS) $(LIBS)
-	$(CC) $(CPPFLAGS) $(CFLAGS) $(SAN) -o san/test_util tests/test_util.c sousctl_util.c -lm
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SAN) -o san/sousctl sousctl.c sousctl_util.c sa.c $(LDFLAGS) $(LIBS)
+	$(CC) $(CPPFLAGS) $(CFLAGS) $(SAN) -o san/test_util tests/test_util.c sousctl_util.c sa.c -lm
 	@export ASAN_OPTIONS=detect_leaks=1 \
 	    UBSAN_OPTIONS=halt_on_error=1; failed=0; \
 	if san/test_util > test_util-asan.log 2>&1; \

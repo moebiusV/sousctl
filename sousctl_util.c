@@ -6,6 +6,7 @@
  */
 #include "config.h"   /* first: the feature-test macros configure chose */
 #include "sousctl_util.h"
+#include "sa.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -13,6 +14,24 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+
+static void
+copy_trunc(char *dst, size_t dstsz, const char *src)
+{
+        size_t n;
+
+        if (!dst || dstsz == 0)
+                return;
+        if (!src) {
+                dst[0] = '\0';
+                return;
+        }
+        n = strlen(src);
+        if (n >= dstsz)
+                n = dstsz - 1;
+        memcpy(dst, src, n);
+        dst[n] = '\0';
+}
 
 const char *
 fault_bits_str(int code, char *buf, size_t bufsz)
@@ -23,23 +42,28 @@ fault_bits_str(int code, char *buf, size_t bufsz)
                 "E3 overheat",
                 "E4", "E5", "E6", "E7", "E8",
         };
-        size_t len;
-        int w;
+        sa_t a = { 0 };
+
+        if (!buf || bufsz == 0)
+                return buf;
         if (code == 0) {
-                snprintf(buf, bufsz, "no response (raw 0x00)");
+                copy_trunc(buf, bufsz, "no response (raw 0x00)");
                 return buf;
         }
-        w = snprintf(buf, bufsz, "raw 0x%02x =", code);
-        len = w < 0 ? bufsz : (size_t)w;
-        /* each label while it fits; snprintf says how much it WOULD have
-           written, so the length is never let past the buffer */
-        for (int b = 0; b < 8 && len < bufsz; b++) {
+        sa_cats(&a, "raw 0x");
+        sa_catx2(&a, (unsigned)code & 0xffu);
+        sa_cats(&a, " =");
+        for (int b = 0; b < 8; b++) {
                 if (code & (1 << b)) {
-                        w = snprintf(buf + len, bufsz - len,
-                            " [bit %d: %s]", b, labels[b]);
-                        len += w < 0 ? bufsz : (size_t)w;
+                        sa_cats(&a, " [bit ");
+                        sa_catu(&a, (unsigned long long)b);
+                        sa_cats(&a, ": ");
+                        sa_cats(&a, labels[b]);
+                        sa_catc(&a, ']');
                 }
         }
+        copy_trunc(buf, bufsz, a.s);
+        sa_free(&a);
         return buf;
 }
 
@@ -94,7 +118,7 @@ arp_line_match(const char *line, const char *mac_norm, char *ip_out, size_t ipsz
         if (n == 2 && is_ipv4(ip) && hw[0]) {
                 mac_normalise(hw, hw_norm, sizeof(hw_norm));
                 if (strcmp(mac_norm, hw_norm) == 0) {
-                        snprintf(ip_out, ipsz, "%s", ip);
+                        copy_trunc(ip_out, ipsz, ip);
                         return true;
                 }
         }
@@ -104,7 +128,7 @@ arp_line_match(const char *line, const char *mac_norm, char *ip_out, size_t ipsz
         if (n == 2 && strchr(hw, '-') && is_ipv4(ip)) {
                 mac_normalise(hw, hw_norm, sizeof(hw_norm));
                 if (strcmp(mac_norm, hw_norm) == 0) {
-                        snprintf(ip_out, ipsz, "%s", ip);
+                        copy_trunc(ip_out, ipsz, ip);
                         return true;
                 }
         }
@@ -131,7 +155,7 @@ arp_line_match(const char *line, const char *mac_norm, char *ip_out, size_t ipsz
                                 sscanf(at, "%63s", hw);
                                 mac_normalise(hw, hw_norm, sizeof(hw_norm));
                                 if (strcmp(mac_norm, hw_norm) == 0) {
-                                        snprintf(ip_out, ipsz, "%s", ip);
+                                        copy_trunc(ip_out, ipsz, ip);
                                         return true;
                                 }
                         }
@@ -205,26 +229,40 @@ parse_duration(const char *s, bool *ok)
         return (int)secs;
 }
 
+/* Locate `"<dp>" : <value>` in JSON and return a pointer to the value token. */
+static const char *
+find_dp_colon(const char *json, const char *dp)
+{
+        size_t dplen;
+        const char *p;
+
+        if (!json || !dp)
+                return NULL;
+        dplen = strlen(dp);
+        for (p = strchr(json, '"'); p; p = strchr(p + 1, '"')) {
+                if (strncmp(p + 1, dp, dplen) != 0 || p[1 + dplen] != '"')
+                        continue;
+                p += dplen + 2;
+                while (*p == ' ' || *p == '\t')
+                        p++;
+                if (*p != ':')
+                        continue;
+                p++;
+                while (*p == ' ' || *p == '\t')
+                        p++;
+                return p;
+        }
+        return NULL;
+}
+
 /* The boolean value of DP in a status JSON string: 0, or -1 when absent or not bool. */
 int
 parse_dp_bool(const char *json, const char *dp, bool *out)
 {
-        char key[16];
-        const char *p;
+        const char *p = find_dp_colon(json, dp);
 
-        if (!json || !dp || !out)
+        if (!p || !out)
                 return -1;
-        snprintf(key, sizeof(key), "\"%s\"", dp);
-        if (!(p = strstr(json, key)))
-                return -1;
-        p += strlen(key);
-        while (*p == ' ' || *p == '\t')
-                p++;
-        if (*p != ':')
-                return -1;
-        p++;
-        while (*p == ' ' || *p == '\t')
-                p++;
         if (strncmp(p, "true", 4) == 0 && !isalnum((unsigned char)p[4]) && p[4] != '_') {
                 *out = true;
                 return 0;
@@ -240,15 +278,10 @@ parse_dp_bool(const char *json, const char *dp, bool *out)
 int
 parse_dp_int(const char *json, const char *dp, int *out)
 {
-        char key[16];
-        const char *p;
+        const char *p = find_dp_colon(json, dp);
 
-        snprintf(key, sizeof(key), "\"%s\"", dp);
-        if (!json || !(p = strstr(json, key)) || !(p = strchr(p, ':')))
+        if (!p || !out)
                 return -1;
-        p++;
-        while (*p == ' ')
-                p++;
         if (*p != '-' && (*p < '0' || *p > '9'))
                 return -1;
         *out = (int)strtol(p, NULL, 10);
@@ -315,17 +348,23 @@ lead_limited(int want, int actual)
 void
 lock_path(const char *device_id, char *path, size_t size)
 {
-        char safe[129];
         const char *rt = getenv("XDG_RUNTIME_DIR");
-        size_t k;
+        sa_t a = { 0 };
 
-        for (k = 0; device_id[k] && k < sizeof(safe) - 1; k++)
-                safe[k] = isalnum((unsigned char)device_id[k])
-                    ? device_id[k] : '_';
-        safe[k] = '\0';
-        if (rt && rt[0] == '/')
-                snprintf(path, size, "%s/sousctl-%s.lock", rt, safe);
-        else
-                snprintf(path, size, "/tmp/sousctl-%lu-%s.lock",
-                    (unsigned long)getuid(), safe);
+        if (!path || size == 0)
+                return;
+        if (rt && rt[0] == '/') {
+                sa_cats(&a, rt);
+                sa_cats(&a, "/sousctl-");
+        } else {
+                sa_cats(&a, "/tmp/sousctl-");
+                sa_catu(&a, (unsigned long)getuid());
+                sa_catc(&a, '-');
+        }
+        for (size_t k = 0; device_id[k] && k < 128; k++)
+                sa_catc(&a, isalnum((unsigned char)device_id[k])
+                    ? device_id[k] : '_');
+        sa_cats(&a, ".lock");
+        copy_trunc(path, size, a.s);
+        sa_free(&a);
 }

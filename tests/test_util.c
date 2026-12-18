@@ -10,6 +10,7 @@
  */
 #include "config.h"   /* first: the feature-test macros configure chose */
 #include "sousctl_util.h"
+#include "sa.h"
 
 #include <math.h>
 #include <stdio.h>
@@ -224,6 +225,22 @@ main(void)
 	unsetenv("XDG_RUNTIME_DIR");
 	lock_path("abc", path, sizeof path);
 	ck("none: /tmp, with the uid", strcmp(path, buf) == 0);
+
+	printf("stralloc\n");
+	{
+		sa_t a = { 0 };
+		ck("sa_copys", sa_copys(&a, "hello") && a.len == 5 && strcmp(a.s, "hello") == 0);
+		ck("sa_catb", sa_catb(&a, " world!", 6) && strcmp(a.s, "hello world") == 0);
+		ck("sa_catc", sa_catc(&a, ':') && strcmp(a.s, "hello world:") == 0);
+		ck("sa_catu", sa_catu(&a, 42) && strcmp(a.s, "hello world:42") == 0);
+		ck("sa_cati negative", sa_cati(&a, -7) && strcmp(a.s, "hello world:42-7") == 0);
+		ck("sa_catx2", sa_catc(&a, ':') && sa_catx2(&a, 0x0f) && strcmp(a.s, "hello world:42-7:0f") == 0);
+		ck("sa_cats grow past 64",
+		   sa_cats(&a, "01234567890123456789012345678901234567890123456789")
+		   && a.cap >= 128 && a.len == 69);
+		sa_free(&a);
+		ck("sa_free zeroes fields", a.s == NULL && a.len == 0 && a.cap == 0);
+	}
 
 	(void)ok;
 	(void)xf;                       /* none expected now; kept for the next */

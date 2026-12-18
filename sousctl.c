@@ -39,6 +39,7 @@
 #include "config.h"   /* first: the feature-test macros configure chose */
 #include <seatuya.h>
 #include "sousctl_util.h"
+#include "sa.h"
 
 #include <ctype.h>
 #include <math.h>
@@ -456,13 +457,16 @@ probe_subnet(const struct config *cfg)
         sa.sin_family = AF_INET;
         sa.sin_port = htons(9);
 
+        sa_t addr = { 0 };
         for (int host = 1; host <= 254; host++) {
-                char addr[64];
-                snprintf(addr, sizeof(addr), "%s.%d", prefix, host);
-                if (inet_pton(AF_INET, addr, &sa.sin_addr) == 1)
+                sa_copys(&addr, prefix);
+                sa_catc(&addr, '.');
+                sa_catu(&addr, (unsigned long long)host);
+                if (addr.s && inet_pton(AF_INET, addr.s, &sa.sin_addr) == 1)
                         (void)sendto(fd, "", 1, 0,
                             (const struct sockaddr *)&sa, sizeof(sa));
         }
+        sa_free(&addr);
         close(fd);
         struct timespec ts = { 0, 300000000L };
         nanosleep(&ts, NULL);
@@ -1393,9 +1397,13 @@ take_lock(const char *device_id, bool quiet_if_busy)
                 return -1;
         }
         if (ftruncate(fd, 0) == 0) {
-                n = snprintf(buf, sizeof(buf), "%ld\n", (long)getpid());
-                if (pwrite(fd, buf, (size_t)n, 0) != n)
+                sa_t pidbuf = { 0 };
+                sa_cati(&pidbuf, (long long)getpid());
+                sa_catc(&pidbuf, '\n');
+                if (!pidbuf.s || pwrite(fd, pidbuf.s, pidbuf.len, 0)
+                    != (ssize_t)pidbuf.len)
                         vlog("could not write pid to %s\n", path);
+                sa_free(&pidbuf);
         }
         lock_fd = fd;   /* held until exit */
         return 0;
@@ -1459,35 +1467,52 @@ usage(const char *prog)
 /*  Main                                                               */
 /* ------------------------------------------------------------------ */
 
-int
-main(int argc, char **argv)
+/* Format decicelsius (e.g. 550 -> "55.0") cleanly without stdio. */
+static void
+sa_cat_tenths(sa_t *a, int tenths)
+{
+        unsigned long long mag;
+
+        if (tenths < 0) {
+                sa_catc(a, '-');
+                mag = (unsigned long long)(-(long long)tenths);
+        } else {
+                mag = (unsigned long long)tenths;
+        }
+        sa_catu(a, mag / 10);
+        sa_catc(a, '.');
+        sa_catu(a, mag % 10);
+}
+
+static int
+sousctl_run(int argc, char **argv, sa_t *config_path)
 {
         start_time = time(NULL);
         const char *prog = progname(argv[0]);
         int opt, i;
-        char config_path[512], config_dir[480];
+        sa_t config_dir = { 0 };
         bool dry_run = false, config_from_cli = false;
 
         {
                 const char *xdg = getenv("XDG_CONFIG_HOME");
-                if (xdg && xdg[0] == '/')   /* XDG: a relative path is ignored */
-                        snprintf(config_dir, sizeof(config_dir),
-                            "%s/seatuya", xdg);
-                else
-                        snprintf(config_dir, sizeof(config_dir),
-                            "%s/.config/seatuya",
-                            getenv("HOME") ? getenv("HOME") : ".");
-                snprintf(config_path, sizeof(config_path), "%s/seatuya.conf",
-                    config_dir);
+                if (xdg && xdg[0] == '/') { /* XDG: a relative path is ignored */
+                        sa_cats(&config_dir, xdg);
+                        sa_cats(&config_dir, "/seatuya");
+                } else {
+                        const char *home = getenv("HOME");
+                        sa_cats(&config_dir, home ? home : ".");
+                        sa_cats(&config_dir, "/.config/seatuya");
+                }
+                sa_copys(config_path, config_dir.s);
+                sa_cats(config_path, "/seatuya.conf");
         }
 
         while ((opt = getopt(argc, argv, "+c:i:nshv")) != -1) {
                 switch (opt) {
                 case 'c':
-                        if (!copy_whole(config_path, sizeof(config_path),
-                            optarg)) {
-                                fprintf(stderr, "error: -c: the path is too"
-                                    " long\n");
+                        if (!sa_copys(config_path, optarg)) {
+                                fprintf(stderr, "error: out of memory\n");
+                                sa_free(&config_dir);
                                 return 1;
                         }
                         config_from_cli = true;
@@ -1497,6 +1522,7 @@ main(int argc, char **argv)
                             optarg)) {
                                 fprintf(stderr, "error: -i: the address is"
                                     " too long\n");
+                                sa_free(&config_dir);
                                 return 1;
                         }
                         break;
@@ -1505,24 +1531,32 @@ main(int argc, char **argv)
                 case 'v': verbose = true; break;
                 default:
                         usage(prog);
+                        sa_free(&config_dir);
                         return (opt == 'h') ? 0 : 1;
                 }
         }
 
-        if (optind >= argc) { usage(prog); return 1; }
+        if (optind >= argc) {
+                usage(prog);
+                sa_free(&config_dir);
+                return 1;
+        }
 
-        if (!config_from_cli && access(config_path, F_OK) != 0) {
-                char old[600];
-                snprintf(old, sizeof(old), "%s/config", config_dir);
-                if (access(old, F_OK) == 0)
+        if (!config_from_cli && access(config_path->s, F_OK) != 0) {
+                sa_t old = { 0 };
+                sa_copys(&old, config_dir.s);
+                sa_cats(&old, "/config");
+                if (old.s && access(old.s, F_OK) == 0)
                         fprintf(stderr, "note: %s is no longer read; its"
                             " settings go in %s, see seatuya.conf(5)\n",
-                            old, config_path);
+                            old.s, config_path->s);
+                sa_free(&old);
         }
+        sa_free(&config_dir);
 
         struct config cfg;
         bool mac_unresolved = false;
-        if (read_config(config_path, &cfg) != 0) return 1;
+        if (read_config(config_path->s, &cfg) != 0) return 1;
         char file_ip[sizeof(cfg.ip)];       /* what the config file says */
         copy_whole(file_ip, sizeof(file_ip), cfg.ip);
 
@@ -1692,17 +1726,26 @@ main(int argc, char **argv)
                         }
                         const char *label =
                             ph->is_hold ? "hold" : "ramp";
-                        char buf[128];
-                        int len = snprintf(buf, sizeof(buf),
-                            "  %s  %.1f C", label, ph->start / 10.0);
-                        if (!ph->is_hold)
-                                len += snprintf(buf + len,
-                                    sizeof(buf) - (size_t)len,
-                                    " -> %.1f C", ph->end / 10.0);
-                        snprintf(buf + len, sizeof(buf) - (size_t)len,
-                            "  %d:%02d\n", ph->duration_secs / 60,
-                            ph->duration_secs % 60);
-                        tprintf("%s", buf);
+                        int secs = ph->duration_secs % 60;
+                        sa_t line = { 0 };
+                        sa_cats(&line, "  ");
+                        sa_cats(&line, label);
+                        sa_cats(&line, "  ");
+                        sa_cat_tenths(&line, ph->start);
+                        sa_cats(&line, " C");
+                        if (!ph->is_hold) {
+                                sa_cats(&line, " -> ");
+                                sa_cat_tenths(&line, ph->end);
+                                sa_cats(&line, " C");
+                        }
+                        sa_cats(&line, "  ");
+                        sa_catu(&line, (unsigned long long)(ph->duration_secs / 60));
+                        sa_catc(&line, ':');
+                        sa_catc(&line, (char)('0' + secs / 10));
+                        sa_catc(&line, (char)('0' + secs % 10));
+                        sa_catc(&line, '\n');
+                        tprintf("%s", line.s);
+                        sa_free(&line);
                 }
                 if (sched && !ends_off)
                         tprintf("  off (implicit)\n");
@@ -1762,12 +1805,12 @@ main(int argc, char **argv)
         if (!override_ip[0] && strcmp(file_ip, cfg.ip) != 0) {
                 fprintf(stderr, "note: IP changed from %s to %s\n",
                     file_ip, cfg.ip);
-                if (tuya_conf_set(config_path, "sousvide", "ip", cfg.ip)
+                if (tuya_conf_set(config_path->s, "sousvide", "ip", cfg.ip)
                     == TUYA_OK)
-                        fprintf(stderr, "note: %s updated\n", config_path);
+                        fprintf(stderr, "note: %s updated\n", config_path->s);
                 else
                         fprintf(stderr, "warning: could not update ip in"
-                            " %s; set it by hand\n", config_path);
+                            " %s; set it by hand\n", config_path->s);
         }
 
         bool powered = false;   /* turned on by this run, not since off */
@@ -1842,4 +1885,13 @@ main(int argc, char **argv)
         free(phases);
         /* interrupted: 128 + the signal, as a shell reports it */
         return g_signal ? 128 + g_signal : r;
+}
+
+int
+main(int argc, char **argv)
+{
+        sa_t config_path = { 0 };
+        int rc = sousctl_run(argc, argv, &config_path);
+        sa_free(&config_path);
+        return rc;
 }

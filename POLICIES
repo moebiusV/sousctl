@@ -48,6 +48,10 @@ For every project (the author's, kept in full in seatuya's POLICIES)
 12 XDG placement: the configuration in $XDG_CONFIG_HOME, the lock in
    $XDG_RUNTIME_DIR.  Every file a person writes is read by a parser
    hbnf generated (sousctl reads seatuya.conf through seatuya's).
+12a djb-style string and temporary-file handling everywhere it fits
+   (seatuya POLICIES 6.6): counted strings that grow (stralloc), every
+   length checked, files written to a temporary name and renamed into
+   place.
 13 Sanitizers and fuzzers on every parser of untrusted input; CI on
    every push: glibc, musl static PIE and OpenBSD (details tbd: which
    of them can build seatuya v1, which is C++ over tuyapp).
