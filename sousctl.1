@@ -104,10 +104,10 @@ has moved to a new address, connects there, prints
 .B ip
 value of the config file with
 .BR tuya_conf_set (3):
-the file is read by its grammar, written out again from the parse tree
-with that one value changed, read once more to check, and put in place
-through a temporary name.  Comments and blank lines in the file are not
-kept.
+the file is read by its grammar, only the bytes of the address are
+replaced, the result is read once more to check, and it is put in place
+through a temporary name.  Comments, blank lines and layout in the file
+stay as they were.
 .SH COMMANDS
 .TP
 .B status

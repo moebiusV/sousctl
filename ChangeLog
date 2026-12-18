@@ -1,6 +1,11 @@
 sousctl ChangeLog.  One entry a commit, newest first; the entries before
 2026-12-03 are its commits in seatuya, kept when it left.
 
+2026-12-18  David Walther
+
+	* sousctl.1, NEWS: tuya_conf_set now keeps the config file's
+	comments and layout.
+
 2026-12-16  David Walther
 
 	* sousctl.c, sousctl.1, NEWS: resolve_mac split into

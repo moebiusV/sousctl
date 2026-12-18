@@ -7,8 +7,8 @@ sousctl NEWS
   pings the /24 of the configured ip to fill them, looks the mac up again
   and retries at the new address.  Once connected there it prints "IP
   changed from X to Y" and rewrites the ip in the config file with seatuya's
-  tuya_conf_set: the parse tree written out again with that one value
-  changed, checked, and renamed into place; comments are not kept.  When the mac is not found at all,
+  tuya_conf_set: only the value's bytes are replaced, so comments and
+  layout stay; checked, and renamed into place.  When the mac is not found at all,
   the connect error says so.
 
 * Low water (E2) in a ramp is recovered at once.  The ramp's steps did not
